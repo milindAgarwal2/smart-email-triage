@@ -486,6 +486,7 @@ smart-email-triage/
 - [x] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
 - [x] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
 - [x] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
+- [x] `triage/registry.py`: load all taxonomies from `TAXONOMY_DIR`, pick by `tenant_id` (step 3b)
 - [ ] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
 - [ ] `triage/sanitize.py`: strip quoted replies/signatures, cap length, fence, injection heuristic
 - [ ] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels**
@@ -535,6 +536,7 @@ smart-email-triage/
 ### v0.5: API + n8n + Mailpit
 **Tasks**
 - [ ] `api.py`: `/triage`, `/feedback`, `/health`, API key, size cap, idempotency
+- [ ] Per-tenant API keys: a key may only use its own `tenant_id` (caller must not pick another tenant's taxonomy)
 - [ ] `Dockerfile`, `docker-compose.yml` (`api`, `n8n`, `mailpit`)
 - [ ] `scripts/send_test_emails.py`: send the dataset to Mailpit via SMTP
 - [ ] Build the n8n workflow (§4.12), export to `n8n/triage_workflow.json`
@@ -672,9 +674,10 @@ Habits:
 | D12 | **n8n = plumbing only**; AI logic stays in Python behind `/triage` and `/feedback` | Testable/evaluable AI; integrations as config |
 | D13 | Test data: JSONL for dev/eval → **Mailpit** for local n8n → dedicated **test Gmail** for demo | Safe, free, reproducible |
 | D14 | Reuse from doc-intelligence-rag: fastembed + Chroma, prompt fencing, eval harness ideas, logging pattern | Spend time on new concepts |
-| D15 | Taxonomy has `safety_category` (default `safety_hazard`, must be `risk: high`) naming where safety-rule hits go | Keeps label ids out of code (hard rule #2) |
+| D15 | Taxonomy has `safety_category` (no default; required when safety rule sets are enabled; must be `risk: high`) naming where safety-rule hits go | Keeps label ids out of code (hard rule #2) |
 | D16 | `fallback` in the taxonomy carries its own `route` (HVAC: reviewer, 60 min) | needs_human decisions need an assignee and SLA like any other |
 | D17 | Classifier output: unknown `category` → retry/fallback; bad `subtype` → null; unknown `secondary_categories` silently dropped | Only the primary label drives routing |
+| D18 | `triage/registry.py` loads every YAML in `TAXONOMY_DIR` at startup and picks a taxonomy by the `tenant_id` inside the file; any broken file or duplicate tenant_id stops startup; unknown tenant → error, never a fallback to another tenant | Adding a business = adding a file (F-18); tenant isolation (hard rule #5) |
 
 ### Open questions
 - Classifier model: Claude (fast tier) vs local Qwen. Plan: start with Claude, compare local in v0.2/v0.3.

@@ -177,7 +177,18 @@ def test_threshold_out_of_range():
 def test_safety_rule_sets_need_a_safety_category():
     data = minimal()
     data["safety_rule_sets"] = ["hvac_gas_co"]
-    assert_invalid(data, "safety_category", "safety_hazard")
+    assert_invalid(data, "safety_category must name")
+
+
+def test_safety_category_must_exist():
+    data = minimal()
+    data["safety_rule_sets"] = ["hvac_gas_co"]
+    data["safety_category"] = "safety_hazard"
+    assert_invalid(data, "safety_hazard", "must be one of the categories")
+
+
+def test_no_safety_rules_needs_no_safety_category():
+    assert taxonomy_from_dict(minimal()).safety_category is None
 
 
 def test_safety_category_can_be_renamed():
@@ -191,6 +202,7 @@ def test_safety_category_can_be_renamed():
 def test_safety_category_must_be_high_risk():
     data = minimal()
     data["safety_rule_sets"] = ["hvac_gas_co"]
+    data["safety_category"] = "safety_hazard"
     data["categories"].append(make_category("safety_hazard", risk="normal"))
     assert_invalid(data, "safety_hazard", "risk: high")
 

@@ -80,9 +80,9 @@ class Taxonomy(StrictModel):
     business: str = Field(min_length=1)
     language: str = "en"
     safety_rule_sets: list[str] = Field(default_factory=list)
-    # Category a safety-rule hit is routed to. Configurable so labels stay
-    # out of code; required to exist only if safety rule sets are enabled.
-    safety_category: str = "safety_hazard"
+    # Category a safety-rule hit is routed to. No default, so no label id
+    # lives in code; required (and must exist) if safety rule sets are enabled.
+    safety_category: str | None = None
     thresholds: Thresholds = Field(default_factory=Thresholds)
     fallback: Fallback
     categories: list[Category] = Field(min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES)
@@ -110,6 +110,11 @@ class Taxonomy(StrictModel):
             )
 
         if self.safety_rule_sets:
+            if not self.safety_category:
+                raise ValueError(
+                    "safety rule sets are enabled, so safety_category must name "
+                    "the category that safety-rule hits are routed to"
+                )
             safety_cat = next((c for c in self.categories if c.id == self.safety_category), None)
             if safety_cat is None:
                 raise ValueError(
