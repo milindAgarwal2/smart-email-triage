@@ -482,8 +482,8 @@ smart-email-triage/
 
 ### v0.1: Foundations (no LLM required)
 **Tasks**
-- [ ] `pyproject.toml`, `Makefile`, `.env.example`, `.gitignore`, MIT `LICENSE`
-- [ ] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
+- [x] `pyproject.toml`, `Makefile`, `.env.example`, `.gitignore`, MIT `LICENSE`
+- [x] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
 - [ ] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
 - [ ] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
 - [ ] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
