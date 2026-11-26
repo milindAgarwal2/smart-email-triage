@@ -9,7 +9,7 @@ from triage.schemas import (
     DecidedBy,
     Decision,
     EmailIn,
-    JudgeResult,
+    JudgeOutput,
     Urgency,
     Verdict,
 )
@@ -108,7 +108,7 @@ def test_classifier_any_category_string_allowed_here():
     assert out.category == "made_up"
 
 
-# --- JudgeResult -----------------------------------------------------------
+# --- JudgeOutput -----------------------------------------------------------
 
 JUDGE_JSON = {
     "judge_category": "safety_hazard",
@@ -120,13 +120,13 @@ JUDGE_JSON = {
 
 
 def test_judge_result_valid_example():
-    res = JudgeResult.model_validate(JUDGE_JSON)
+    res = JudgeOutput.model_validate(JUDGE_JSON)
     assert res.verdict is Verdict.DISAGREE
 
 
 def test_judge_result_unknown_verdict():
     with pytest.raises(ValidationError):
-        JudgeResult.model_validate({**JUDGE_JSON, "verdict": "maybe"})
+        JudgeOutput.model_validate({**JUDGE_JSON, "verdict": "maybe"})
 
 
 # --- Decision --------------------------------------------------------------

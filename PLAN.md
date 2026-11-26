@@ -484,8 +484,8 @@ smart-email-triage/
 **Tasks**
 - [x] `pyproject.toml`, `Makefile`, `.env.example`, `.gitignore`, MIT `LICENSE`
 - [x] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
-- [ ] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
-- [ ] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
+- [x] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
+- [x] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
 - [ ] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
 - [ ] `triage/sanitize.py`: strip quoted replies/signatures, cap length, fence, injection heuristic
 - [ ] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels**
@@ -672,6 +672,9 @@ Habits:
 | D12 | **n8n = plumbing only**; AI logic stays in Python behind `/triage` and `/feedback` | Testable/evaluable AI; integrations as config |
 | D13 | Test data: JSONL for dev/eval → **Mailpit** for local n8n → dedicated **test Gmail** for demo | Safe, free, reproducible |
 | D14 | Reuse from doc-intelligence-rag: fastembed + Chroma, prompt fencing, eval harness ideas, logging pattern | Spend time on new concepts |
+| D15 | Taxonomy has `safety_category` (default `safety_hazard`, must be `risk: high`) naming where safety-rule hits go | Keeps label ids out of code (hard rule #2) |
+| D16 | `fallback` in the taxonomy carries its own `route` (HVAC: reviewer, 60 min) | needs_human decisions need an assignee and SLA like any other |
+| D17 | Classifier output: unknown `category` → retry/fallback; bad `subtype` → null; unknown `secondary_categories` silently dropped | Only the primary label drives routing |
 
 ### Open questions
 - Classifier model: Claude (fast tier) vs local Qwen. Plan: start with Claude, compare local in v0.2/v0.3.

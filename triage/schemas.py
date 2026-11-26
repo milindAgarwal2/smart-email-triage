@@ -144,7 +144,7 @@ class ClassifierOutput(StrictModel):
 # ---------------------------------------------------------------------------
 
 
-class JudgeResult(StrictModel):
+class JudgeOutput(StrictModel):
     """The judge LLM's verdict (PLAN.md §4.4)."""
 
     judge_category: str = Field(min_length=1)
