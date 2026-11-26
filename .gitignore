@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+
+# Local data / outputs
+data/*.db
+eval/results/*
+!eval/results/summary.md
+
+# Windows/WSL copy artifacts
+*:Zone.Identifier
