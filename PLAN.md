@@ -488,7 +488,7 @@ smart-email-triage/
 - [x] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
 - [x] `triage/registry.py`: load all taxonomies from `TAXONOMY_DIR`, pick by `tenant_id` (step 3b)
 - [x] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
-- [ ] `triage/sanitize.py`: strip quoted replies/signatures, cap length, fence, injection heuristic
+- [x] `triage/sanitize.py`: strip quoted replies/boilerplate, cap length, fence, injection heuristic (signatures kept, D23)
 - [ ] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels**
 - [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300
 - [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
@@ -690,6 +690,9 @@ How this log works:
 | D20 | 2026-11-28 | CO symptoms (headache, dizzy, nausea) within ~8 words of an appliance word trigger `carbon_monoxide`; accepted false alarms are kept as a test list (`ACCEPTED_FALSE_ALARMS`) | Indirect CO reports are common; the false-alarm trade-off stays visible | active | F-02 | `triage/safety.py`, `tests/test_safety.py` |
 | D21 | 2026-11-28 | "No heat in winter" is **not** a safety rule (it stays `emergency`, judged, dispatch 15 min). Instead: (a) unsafe heating workarounds (oven/stove/grill/generator/kerosene/propane used to keep warm or indoors) are a safety rule under `carbon_monoxide`; (b) a code urgency floor for system-down + vulnerable/extreme temperature in v0.2 (F-11) | Safety rules skip the LLM and page on-call; using them for the most common winter email would cause alarm fatigue and lose extracted details | active | F-02, F-11 | `triage/safety.py`; PLAN.md §6 v0.2 |
 | D22 | 2026-11-26 | `safety_category` has **no default**; it is required when safety rule sets are enabled, must exist and must be `risk: high` | A default of `safety_hazard` was still a label id in code (hard rule #2) | active (supersedes D15) | F-01, F-02 | `triage/taxonomy.py` |
+| D23 | 2026-11-28 | Sanitizer strips only **boilerplate** (mobile footers like "Sent from my iPhone", confidentiality disclaimers); real signatures are **kept** | Signatures carry the phone number and address the extractor needs (F-06); refines §4.7 "strip signatures" | active | F-03, F-06 | `triage/sanitize.py` |
+| D24 | 2026-11-28 | Quoted history: a reply header cuts what follows only if new text is above it; `>` lines dropped; forwarded messages kept; if nothing new is left, the original body is kept | Inline replies and forwards often hold the real content; never send the LLM an empty email | active | F-03 | `triage/sanitize.py` |
+| D25 | 2026-11-28 | Injection detection runs on the full text (incl. quoted history) after removing invisible characters; spoofed markers and hidden characters are signals too; it is a flag only (forces the judge), never a block | Hidden or quoted injections still count; a false flag costs one judge call | active | F-04 | `triage/sanitize.py` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.
