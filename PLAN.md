@@ -491,7 +491,7 @@ smart-email-triage/
 - [x] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
 - [x] `triage/sanitize.py`: strip quoted replies/boilerplate, cap length, fence, injection heuristic (signatures kept, D23)
 - [x] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels** (plan → generate → show → merge; D28)
-- [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300 (*now 173: 28 hand-written + 145 generated and reviewed; every tag ≥ 5, churn_risk 11, categories 16–24; 11 short of 20 per category (install_quote 3, billing 4, four others 1 each): the run stopped when API credit ran out*)
+- [x] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300 (*v0.1 done at 184: 28 hand-written + 156 generated and reviewed; every category ≥ 20, every tag ≥ 5, churn_risk 11; total generation cost $2.26. Grow toward ~300 in v0.2 as the eval needs it*)
   - [x] Before the next generation run: send the names/scenarios already used with each batch, so the generator stops repeating names ("Rosa Delgado" ×3), phone numbers and near-identical scenarios (D31; names fixed, phone numbers still repeat)
 - [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
 
