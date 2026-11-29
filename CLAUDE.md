@@ -9,8 +9,8 @@ Configurable LLM triage for **customer emails** of small/medium businesses: safe
 Full list with IDs, milestones and status: **PLAN.md §2A Feature catalog** (F-01 to F-34 in scope, F-40+ deferred). Reference feature IDs in commits, and update their status when done.
 
 ## Current status
-- Milestone: **v0.1 Foundations**, not started (update this line at the end of each session)
-- Next: see the PLAN.md §6 checkboxes
+- Milestone: **v0.1 Foundations**, on branch `feat/v0.1-foundations` (not pushed yet). Done-when criteria met: `make test` passes with no API key, safety rules catch 100% of the 20 safety emails in the 184-email dataset (every category ≥ 20), invalid taxonomies fail clearly. All v0.1 tasks done. (Update this line at the end of each session.)
+- Next: push `feat/v0.1-foundations` and open a PR into `main`; then start v0.2 (PLAN.md §6).
 
 ## Hard rules (do not break)
 1. **Safety rules live in code** (`triage/safety.py`), run **before** any LLM call, and can never be disabled by config. False negatives are unacceptable; false positives are fine.
@@ -35,7 +35,7 @@ make run         # FastAPI on :8000 (v0.5)
 - Python 3.11+, Pydantic v2, pytest, ruff. Type hints on public functions.
 - One milestone per branch: `feat/v0.x-<name>`.
 - Model IDs come from `.env`/config, never hard-coded.
-- When a design decision changes, update PLAN.md §11 (decision log).
+- **Decision log** (PLAN.md §11): add a row for every design decision. Never rewrite or delete a row; to change one, add a new row and mark the old one `superseded by Dxx`. Mention decision ids in commit messages. Run `make decisions` to refresh `docs/decision_log.xlsx` (generated; never edit it by hand).
 - At the end of each session: tick the PLAN.md §6 checkboxes and update "Current status" above.
 
 ## Related repo

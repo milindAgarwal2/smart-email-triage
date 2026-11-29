@@ -153,6 +153,7 @@ Every feature discussed during planning, with an ID, target milestone and status
 | F-31 | **Gmail demo mode** | Dedicated test Gmail account connected via n8n (OAuth) | v0.5 (optional) | planned |
 | F-32 | **Docker Compose** | `api` + `n8n` + `mailpit` with one command | v0.5 | planned |
 | F-33 | **CI** | GitHub Actions: lint + tests without API key | v0.6 | planned |
+| F-35 | **Business-risk signals** | Cross-cutting flags from the taxonomy (`signals:`, e.g. `churn_risk`) that apply to any category: extra notifications + minimum urgency, never a different category | v0.1 (config + dataset), v0.2 (classifier + routing) | in progress |
 | F-34 | **Second example taxonomy** | e.g. SaaS support, to prove the design is generic | v0.6 | planned |
 
 ### Deferred (backlog, not in current scope)
@@ -482,23 +483,27 @@ smart-email-triage/
 
 ### v0.1: Foundations (no LLM required)
 **Tasks**
-- [ ] `pyproject.toml`, `Makefile`, `.env.example`, `.gitignore`, MIT `LICENSE`
-- [ ] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
-- [ ] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
-- [ ] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
-- [ ] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
-- [ ] `triage/sanitize.py`: strip quoted replies/signatures, cap length, fence, injection heuristic
-- [ ] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels**
-- [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300
+- [x] `pyproject.toml`, `Makefile`, `.env.example`, `.gitignore`, MIT `LICENSE`
+- [x] `triage/schemas.py` (Pydantic v2 models from §4.2–4.5)
+- [x] `triage/taxonomy.py`: load + validate YAML (§4.1); generate label enum + prompt block
+- [x] `taxonomies/hvac.yaml`: full taxonomy (Appendix A)
+- [x] `triage/registry.py`: load all taxonomies from `TAXONOMY_DIR`, pick by `tenant_id` (step 3b)
+- [x] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
+- [x] `triage/sanitize.py`: strip quoted replies/boilerplate, cap length, fence, injection heuristic (signatures kept, D23)
+- [x] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels** (plan → generate → show → merge; D28)
+- [x] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300 (*v0.1 done at 184: 28 hand-written + 156 generated and reviewed; every category ≥ 20, every tag ≥ 5, churn_risk 11; total generation cost $2.26. Grow toward ~300 in v0.2 as the eval needs it*)
+  - [x] Before the next generation run: send the names/scenarios already used with each batch, so the generator stops repeating names ("Rosa Delgado" ×3), phone numbers and near-identical scenarios (D31; names fixed, phone numbers still repeat)
 - [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
 
 **Done when:** `make test` passes with no API key; safety rules catch 100% of safety-labeled emails in the dataset; invalid taxonomy files fail with clear errors.
 
 ### v0.2: Classifier + baseline eval
 **Tasks**
-- [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests)
+- [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests). *Anthropic + Fake done in v0.1 for the generator; `rules_only` still to do.*
 - [ ] `triage/classifier.py`: prompt from taxonomy (descriptions + examples), fenced email, JSON validation, one retry, fallback
 - [ ] `triage/pipeline.py`: safety → classifier → decision (no judge yet)
+- [ ] **Signals (F-35)**: classifier also returns `signals` (ids from the taxonomy, e.g. `churn_risk`) with evidence; the decision adds each signal's `notify` and raises urgency to its `min_urgency` (never lowers it); category and route are unchanged. Eval: signal precision/recall on `gold_signals`.
+- [ ] **Urgency floor in code (F-11)**, runs after the classifier and can only *raise* urgency, never lower it; category is unchanged: system down (no heat / no cooling) + vulnerable occupant (infant, elderly, medical, pets) or extreme temperature → at least `high`. Never raises to `critical`: that is reserved for safety (Appendix A, D27). Tests with `FakeProvider` returning a low urgency.
 - [ ] `triage/store.py`: SQLite decision log
 - [ ] `cli.py classify` and `cli.py eval`
 - [ ] `eval/run_eval.py`: accuracy, macro-F1, per-category P/R/F1, confusion matrix, safety recall, urgency accuracy, cost, latency → `eval/results/<timestamp>/` + `summary.md`
@@ -535,6 +540,7 @@ smart-email-triage/
 ### v0.5: API + n8n + Mailpit
 **Tasks**
 - [ ] `api.py`: `/triage`, `/feedback`, `/health`, API key, size cap, idempotency
+- [ ] Per-tenant API keys: a key may only use its own `tenant_id` (caller must not pick another tenant's taxonomy)
 - [ ] `Dockerfile`, `docker-compose.yml` (`api`, `n8n`, `mailpit`)
 - [ ] `scripts/send_test_emails.py`: send the dataset to Mailpit via SMTP
 - [ ] Build the n8n workflow (§4.12), export to `n8n/triage_workflow.json`
@@ -655,28 +661,57 @@ Habits:
 
 ---
 
-## 11. Decision log (from planning, 2026-11-25)
-| # | Decision | Why |
-|---|---|---|
-| D1 | Scope = **classifier + judge** first; OCR, dashboard, integrations later | Finishable, focused learning |
-| D2 | **Customer emails only** | Clear taxonomy, fewer categories |
-| D3 | HVAC is the first example; project name generic: `smart-email-triage` | Reusable for other businesses |
-| D4 | **Labels configurable via YAML**; prompts/enums generated from config | Multi-business without code changes |
-| D5 | **Safety rules in code**, run first, cannot be disabled by config; config selects rule sets | False negatives are unacceptable |
-| D6 | Judge = **blind first, critique on disagreement**; different/stronger model | Avoid rubber-stamping and shared blind spots |
-| D7 | Judge runs only on high-risk labels / low confidence / novel / injection | Cost control (~10–25% of emails) |
-| D8 | Classifier accuracy measured with **gold labels**, not the judge | Classification has ground truth |
-| D9 | No per-business model training; learning = taxonomy descriptions → few-shot → **retrieved past labeled emails** (RAG) → optional cheap model at volume | Works from day one; improves from corrections |
-| D10 | **Per-tenant isolation** + `taxonomy_version` on every stored label | Privacy + correctness |
-| D11 | Output is a **decision**, not an action; label + assign in one inbox rather than forwarding to other addresses | Threading, history, metrics |
-| D12 | **n8n = plumbing only**; AI logic stays in Python behind `/triage` and `/feedback` | Testable/evaluable AI; integrations as config |
-| D13 | Test data: JSONL for dev/eval → **Mailpit** for local n8n → dedicated **test Gmail** for demo | Safe, free, reproducible |
-| D14 | Reuse from doc-intelligence-rag: fastembed + Chroma, prompt fencing, eval harness ideas, logging pattern | Spend time on new concepts |
+## 11. Decision log
+
+How this log works:
+- One row per decision. **Never rewrite or delete a row.** When a decision changes, add a new row and set the old row's Status to `superseded by Dxx`.
+- Status: `active`, `superseded by Dxx`, or `active (supersedes Dxx)`.
+- Mention decision ids in commit messages (e.g. `feat(F-02): safety rules (D19, D20)`), so `git log --grep=D19` finds the code.
+- Excel view: `make decisions` regenerates `docs/decision_log.xlsx` from this table. Edit here, not in the spreadsheet.
+
+| # | Date | Decision | Why | Status | Features | Where |
+|---|---|---|---|---|---|---|
+| D1 | 2026-11-25 | Scope = **classifier + judge** first; OCR, dashboard, integrations later | Finishable, focused learning | active | — | Scope (§1.3, §2A) |
+| D2 | 2026-11-25 | **Customer emails only** | Clear taxonomy, fewer categories | active | — | Scope (§1.3) |
+| D3 | 2026-11-25 | HVAC is the first example; project name generic: `smart-email-triage` | Reusable for other businesses | active | F-34 | `taxonomies/hvac.yaml` |
+| D4 | 2026-11-25 | **Labels configurable via YAML**; prompts/enums generated from config | Multi-business without code changes | active | F-01 | `triage/taxonomy.py`, `taxonomies/` |
+| D5 | 2026-11-25 | **Safety rules in code**, run first, cannot be disabled by config; config selects rule sets | False negatives are unacceptable | active | F-02 | `triage/safety.py` |
+| D6 | 2026-11-25 | Judge = **blind first, critique on disagreement**; different/stronger model | Avoid rubber-stamping and shared blind spots | active | F-07 | `triage/judge.py` (v0.3) |
+| D7 | 2026-11-25 | Judge runs only on high-risk labels / low confidence / novel / injection | Cost control (~10–25% of emails) | active | F-08 | `triage/pipeline.py` (v0.3) |
+| D8 | 2026-11-25 | Classifier accuracy measured with **gold labels**, not the judge | Classification has ground truth | active | F-23 | `eval/run_eval.py` (v0.2) |
+| D9 | 2026-11-25 | No per-business model training; learning = taxonomy descriptions → few-shot → **retrieved past labeled emails** (RAG) → optional cheap model at volume | Works from day one; improves from corrections | active | F-12, F-13, F-15, F-47 | `triage/retrieval.py` (v0.4) |
+| D10 | 2026-11-25 | **Per-tenant isolation** + `taxonomy_version` on every stored label | Privacy + correctness | active | F-16, F-17 | `triage/registry.py`, `triage/store.py`, `triage/retrieval.py` |
+| D11 | 2026-11-25 | Output is a **decision**, not an action; label + assign in one inbox rather than forwarding to other addresses | Threading, history, metrics | active | F-10 | `triage/schemas.py` (`Decision`) |
+| D12 | 2026-11-25 | **n8n = plumbing only**; AI logic stays in Python behind `/triage` and `/feedback` | Testable/evaluable AI; integrations as config | active | F-29 | `n8n/`, `api.py` (v0.5) |
+| D13 | 2026-11-25 | Test data: JSONL for dev/eval → **Mailpit** for local n8n → dedicated **test Gmail** for demo | Safe, free, reproducible | active | F-30, F-31 | `data/`, `scripts/send_test_emails.py` (v0.5) |
+| D14 | 2026-11-25 | Reuse from doc-intelligence-rag: fastembed + Chroma, prompt fencing, eval harness ideas, logging pattern | Spend time on new concepts | active | F-13 | `triage/retrieval.py` (v0.4) |
+| D15 | 2026-11-25 | Taxonomy has `safety_category` (default `safety_hazard`, must be `risk: high`) naming where safety-rule hits go | Keeps label ids out of code (hard rule #2) | superseded by D22 | F-01, F-02 | `triage/taxonomy.py` |
+| D16 | 2026-11-25 | `fallback` in the taxonomy carries its own `route` (HVAC: reviewer, 60 min) | needs_human decisions need an assignee and SLA like any other | active | F-09 | `triage/taxonomy.py`, `taxonomies/hvac.yaml` |
+| D17 | 2026-11-25 | Classifier output: unknown `category` → retry/fallback; bad `subtype` → null; unknown `secondary_categories` silently dropped | Only the primary label drives routing | active | F-05, F-09 | `triage/taxonomy.py` (`check_classifier_output`) |
+| D18 | 2026-11-26 | `triage/registry.py` loads every YAML in `TAXONOMY_DIR` at startup and picks a taxonomy by the `tenant_id` inside the file; any broken file or duplicate tenant_id stops startup; unknown tenant → error, never a fallback to another tenant | Adding a business = adding a file (F-18); tenant isolation (hard rule #5) | active | F-16, F-18 | `triage/registry.py` |
+| D19 | 2026-11-28 | Safety rules scan subject + **raw** body (incl. quoted reply history), before the sanitizer strips anything | A hazard mentioned earlier in the thread must still trigger | active | F-02 | `triage/safety.py` (`check_email`) |
+| D20 | 2026-11-28 | CO symptoms (headache, dizzy, nausea) within ~8 words of an appliance word trigger `carbon_monoxide`; accepted false alarms are kept as a test list (`ACCEPTED_FALSE_ALARMS`) | Indirect CO reports are common; the false-alarm trade-off stays visible | active | F-02 | `triage/safety.py`, `tests/test_safety.py` |
+| D21 | 2026-11-28 | "No heat in winter" is **not** a safety rule (it stays `emergency`, judged, dispatch 15 min). Instead: (a) unsafe heating workarounds (oven/stove/grill/generator/kerosene/propane used to keep warm or indoors) are a safety rule under `carbon_monoxide`; (b) a code urgency floor for system-down + vulnerable/extreme temperature in v0.2 (F-11) | Safety rules skip the LLM and page on-call; using them for the most common winter email would cause alarm fatigue and lose extracted details | active | F-02, F-11 | `triage/safety.py`; PLAN.md §6 v0.2 |
+| D22 | 2026-11-26 | `safety_category` has **no default**; it is required when safety rule sets are enabled, must exist and must be `risk: high` | A default of `safety_hazard` was still a label id in code (hard rule #2) | active (supersedes D15) | F-01, F-02 | `triage/taxonomy.py` |
+| D23 | 2026-11-28 | Sanitizer strips only **boilerplate** (mobile footers like "Sent from my iPhone", confidentiality disclaimers); real signatures are **kept** | Signatures carry the phone number and address the extractor needs (F-06); refines §4.7 "strip signatures" | active | F-03, F-06 | `triage/sanitize.py` |
+| D24 | 2026-11-28 | Quoted history: a reply header cuts what follows only if new text is above it; `>` lines dropped; forwarded messages kept; if nothing new is left, the original body is kept | Inline replies and forwards often hold the real content; never send the LLM an empty email | active | F-03 | `triage/sanitize.py` |
+| D25 | 2026-11-28 | Injection detection runs on the full text (incl. quoted history) after removing invisible characters; spoofed markers and hidden characters are signals too; it is a flag only (forces the judge), never a block | Hidden or quoted injections still count; a false flag costs one judge call | active | F-04 | `triage/sanitize.py` |
+| D26 | 2026-11-28 | **Signals** (`signals:` in the taxonomy, e.g. `churn_risk`) are cross-cutting flags, separate from the single category: they add `notify` targets and a `min_urgency`, but never change the category or route; the dataset has `gold_signals` | A customer about to leave can write about any topic (repair, billing, plans); as a category it would compete with the topic and either the fix or the manager alert would be lost | active | F-35 | `triage/taxonomy.py`, `taxonomies/hvac.yaml`, `triage/dataset.py` |
+| D27 | 2026-11-28 | Urgency `critical` is reserved for safety; code rules (urgency floor F-11, signal `min_urgency`) raise urgency to at most `high` | Matches Appendix A; keeps the critical page (on-call SMS) meaningful | active | F-11, F-35 | PLAN.md §6 v0.2 |
+| D28 | 2026-11-29 | Synthetic data: generator model from `GENERATOR_MODEL` (default Claude Opus 5.5, different from the classifier); output goes to `candidates.jsonl` (gitignored) and reaches the dataset only via `merge` after human review; every email is validated against the taxonomy and its requested category/tag/signal; split is assigned deterministically at merge (~20% seed) | Writing varied emails is harder than classifying them, and a different model avoids testing the classifier on its own style; nothing unreviewed becomes a gold label | active | F-22 | `triage/synth.py`, `eval/generate_synthetic.py` |
+| D29 | 2026-11-29 | `AnthropicProvider` uses structured outputs (JSON schema) and turns on the server-side refusal fallback (`fallbacks: "default"`) for models that support it (not Haiku 5.5); any API error, refusal, truncation or bad JSON raises `ProviderError` | One error type for callers to map to needs_human (hard rule #4); a refusal on one model should not drop an email | active | F-19 | `triage/providers.py` |
+| D30 | 2026-11-29 | `scheduling` = changes to an EXISTING appointment, ETA questions, or a booking with no stated purpose; a request to book a new visit for a known purpose takes that purpose's category (tune-up → maintenance, problem → repair/emergency, price → install_quote) | The old wording overlapped with `maintenance` ("booking… when no new problem is described"); found while reviewing generated emails (cand-0029) | active | F-01, F-22 | `taxonomies/hvac.yaml` |
+| D31 | 2026-11-29 | Each generation batch is sent the first names and surnames already used (existing dataset + earlier batches in the run) and the subjects already covered in its categories, plus a wider list of writer scenarios | The first run repeated names and near-identical scenarios; after the fix, no surname was reused | active | F-22 | `triage/synth.py` |
 
 ### Open questions
-- Classifier model: Claude (fast tier) vs local Qwen. Plan: start with Claude, compare local in v0.2/v0.3.
-- Reviewer channel for n8n: Slack vs n8n Form vs Telegram (pick in v0.5).
-- Multi-label: keep primary + `secondary_categories`, or full multi-label scoring? (Start with primary + secondary.)
+When a question is answered, set its Status to `decided → Dxx` and add that decision above.
+
+| # | Question | Current plan | Decide in | Status |
+|---|---|---|---|---|
+| Q1 | Classifier model: Claude (fast tier) vs local Qwen? | Start with Claude, compare local | v0.2/v0.3 | open |
+| Q2 | Reviewer channel for n8n: Slack vs n8n Form vs Telegram? | Pick when building the workflow | v0.5 | open |
+| Q3 | Multi-label: keep primary + `secondary_categories`, or full multi-label scoring? | Start with primary + secondary | v0.2 | open |
+| Q4 | Is the CO-symptom rule (D20) worth its false alarms (e.g. "this repair has been a headache… the heat")? | Keep; measure false-alarm rate on the dataset | v0.1 dataset / v0.2 eval | open |
 
 ---
 

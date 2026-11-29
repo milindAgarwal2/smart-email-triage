@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+
+# Local data / outputs
+data/*.db
+# synthetic emails awaiting review (eval/generate_synthetic.py)
+data/*/candidates.jsonl
+eval/results/*
+!eval/results/summary.md
+
+# Windows/WSL copy artifacts
+*:Zone.Identifier

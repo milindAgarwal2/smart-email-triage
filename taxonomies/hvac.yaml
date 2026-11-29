@@ -1,0 +1,156 @@
+# HVAC example taxonomy (PLAN.md §4.1 and Appendix A).
+# Fictional business. To add or rename labels, edit this file and bump `version`.
+
+tenant_id: hvac_demo
+version: 1
+business: "Acme Heating & Cooling"
+language: en
+
+# Rule sets implemented in triage/safety.py. They run before the LLM and
+# cannot be turned off by config; this list only chooses which sets apply.
+safety_rule_sets: [hvac_gas_co]
+safety_category: safety_hazard
+
+thresholds:
+  judge_below_confidence: 0.75   # judge runs if classifier confidence < this
+  retrieval_k: 8                 # v0.4
+  novelty_min_similarity: 0.55   # v0.4: below this, the email is "novel" -> judge
+
+# Chosen by code (invalid output, provider error, judge disagreement), never by the LLM.
+fallback:
+  id: needs_human
+  label: "Needs Human Review"
+  route: { assign_to: reviewer, sla_minutes: 60, notify: [] }
+
+categories:
+  - id: safety_hazard
+    label: "Safety Hazard"
+    description: >
+      A possible danger to people: smell of gas or rotten eggs, carbon monoxide
+      alarm or symptoms, burning smell, smoke, sparks or an electrical smell from
+      the equipment. Choose this even if the customer sounds calm or unsure.
+    subtypes: [gas_smell, carbon_monoxide, burning_smell, electrical_sparks]
+    risk: high
+    route: { assign_to: oncall, sla_minutes: 5, notify: [oncall_sms] }
+    examples:
+      - "There's a rotten egg smell near the furnace since this morning."
+      - "Our CO detector keeps beeping in the basement, what should we do?"
+
+  - id: emergency
+    label: "Emergency"
+    description: >
+      The system is completely down (no heat, no cooling, active water leak, won't
+      turn on) and the customer needs same-day help. Not for gas, CO, burning
+      smells or sparks (that is safety_hazard). If the system still runs but
+      poorly, it is repair.
+    subtypes: [no_heat, no_cooling, water_leak, wont_turn_on]
+    risk: high
+    route: { assign_to: dispatch, sla_minutes: 15, notify: [dispatch_slack] }
+    examples:
+      - "Furnace stopped working last night and it's 20 degrees out."
+      - "Water is pouring out of the AC unit in the attic onto the ceiling."
+
+  - id: repair
+    label: "Repair Request"
+    description: >
+      The system works but has a problem: strange noise, weak airflow, thermostat
+      issues, uneven temperatures, short cycling or an error code. Not urgent
+      enough for same-day dispatch.
+    subtypes: [noise, weak_airflow, thermostat, uneven_temps, short_cycling, error_code, other]
+    risk: normal
+    route: { assign_to: dispatch, sla_minutes: 240, notify: [] }
+    examples:
+      - "Our AC is making a loud rattling noise when it kicks on."
+      - "Upstairs bedrooms are always 5 degrees warmer than downstairs."
+
+  - id: maintenance
+    label: "Maintenance / Tune-up"
+    description: >
+      Routine care with no current problem: seasonal tune-up, filter change,
+      a general check-up of the system, or the yearly visit included in a service
+      plan. Includes requests to BOOK such a visit.
+    subtypes: [seasonal_tuneup, filter, plan_visit]
+    risk: low
+    route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    examples:
+      - "I'd like to book a fall furnace tune-up before it gets cold."
+      - "Can someone come replace our filters? It's been about six months."
+
+  - id: install_quote
+    label: "Install / Replacement Quote"
+    description: >
+      The customer wants a price for new or replacement equipment: AC, furnace,
+      heat pump, mini-split, ductwork or indoor air quality products.
+    subtypes: [ac, furnace, heat_pump, mini_split, ductwork, iaq]
+    risk: high
+    route: { assign_to: sales, sla_minutes: 120, notify: [] }
+    examples:
+      - "Our AC is 18 years old. How much would a new heat pump cost?"
+      - "Looking for a quote on a ductless mini-split for the garage office."
+
+  - id: scheduling
+    label: "Scheduling"
+    description: >
+      Changes to an EXISTING appointment (reschedule, cancel), asking when the
+      technician will arrive, or a booking request that does not say what the
+      visit is for. A request to book a new visit for a known purpose belongs to
+      that purpose (a tune-up is maintenance, a problem is repair or emergency,
+      a price is install_quote).
+    subtypes: [book, reschedule, cancel, eta]
+    risk: normal
+    route: { assign_to: office, sla_minutes: 240, notify: [] }
+    examples:
+      - "Can we move Thursday's appointment to Friday morning?"
+      - "What time is the technician arriving today?"
+
+  - id: billing
+    label: "Billing & Financing"
+    description: >
+      Questions about invoices, payments, disputed charges, financing options
+      or rebates.
+    subtypes: [invoice, payment, dispute, financing, rebate]
+    risk: normal
+    route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    examples:
+      - "I was charged twice for the repair on invoice 4471."
+      - "Do you offer financing for a new furnace?"
+
+  - id: warranty_plans
+    label: "Warranty & Service Plans"
+    description: >
+      Warranty claims on equipment or parts, and questions about service plans
+      or memberships: renewals, cancellations, what is covered.
+    subtypes: [warranty_claim, parts_warranty, plan_renewal, plan_cancel, membership]
+    risk: normal
+    route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    examples:
+      - "Is the compressor still under warranty? It was installed in 2022."
+      - "I'd like to cancel my maintenance plan when it renews."
+
+  - id: feedback_other
+    label: "Feedback & Other"
+    description: >
+      Complaints, praise, review requests, permit questions, general questions,
+      and anything not from a customer (vendors, spam, job applicants).
+    subtypes: [complaint, praise, review, permit, general, non_customer]
+    risk: normal
+    route: { assign_to: manager, sla_minutes: 1440, notify: [] }
+    examples:
+      - "Your technician Sam was fantastic, thank you!"
+      - "We are a marketing agency offering SEO services for HVAC companies."
+
+# Cross-cutting flags: can apply to an email of ANY category. They add
+# notifications and can raise urgency, but never change the category or route.
+signals:
+  - id: churn_risk
+    label: "Risk of Losing the Customer"
+    description: >
+      The customer threatens to leave, cancel, switch to a competitor, post bad
+      reviews or dispute charges with their bank; demands a refund; or reports
+      the same problem failing again after a previous visit. Plain annoyance
+      (a late technician, a small mistake) is NOT churn risk on its own.
+    notify: [manager_slack]
+    min_urgency: high
+    examples:
+      - "Third visit and it still doesn't work. Fix it or I'm calling someone else."
+      - "Your competitor quoted $2,000 less. Match it or we'll go with them."
