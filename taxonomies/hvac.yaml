@@ -135,3 +135,19 @@ categories:
     examples:
       - "Your technician Sam was fantastic, thank you!"
       - "We are a marketing agency offering SEO services for HVAC companies."
+
+# Cross-cutting flags: can apply to an email of ANY category. They add
+# notifications and can raise urgency, but never change the category or route.
+signals:
+  - id: churn_risk
+    label: "Risk of Losing the Customer"
+    description: >
+      The customer threatens to leave, cancel, switch to a competitor, post bad
+      reviews or dispute charges with their bank; demands a refund; or reports
+      the same problem failing again after a previous visit. Plain annoyance
+      (a late technician, a small mistake) is NOT churn risk on its own.
+    notify: [manager_slack]
+    min_urgency: high
+    examples:
+      - "Third visit and it still doesn't work. Fix it or I'm calling someone else."
+      - "Your competitor quoted $2,000 less. Match it or we'll go with them."

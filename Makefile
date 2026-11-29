@@ -1,4 +1,4 @@
-.PHONY: install test lint format decisions
+.PHONY: install test lint format decisions check-data
 
 install:
 	pip install -e ".[dev]"
@@ -16,3 +16,6 @@ format:
 
 decisions:
 	python scripts/export_decisions.py
+
+check-data:
+	python eval/check_dataset.py

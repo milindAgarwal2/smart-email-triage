@@ -153,6 +153,7 @@ Every feature discussed during planning, with an ID, target milestone and status
 | F-31 | **Gmail demo mode** | Dedicated test Gmail account connected via n8n (OAuth) | v0.5 (optional) | planned |
 | F-32 | **Docker Compose** | `api` + `n8n` + `mailpit` with one command | v0.5 | planned |
 | F-33 | **CI** | GitHub Actions: lint + tests without API key | v0.6 | planned |
+| F-35 | **Business-risk signals** | Cross-cutting flags from the taxonomy (`signals:`, e.g. `churn_risk`) that apply to any category: extra notifications + minimum urgency, never a different category | v0.1 (config + dataset), v0.2 (classifier + routing) | in progress |
 | F-34 | **Second example taxonomy** | e.g. SaaS support, to prove the design is generic | v0.6 | planned |
 
 ### Deferred (backlog, not in current scope)
@@ -500,7 +501,8 @@ smart-email-triage/
 - [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests)
 - [ ] `triage/classifier.py`: prompt from taxonomy (descriptions + examples), fenced email, JSON validation, one retry, fallback
 - [ ] `triage/pipeline.py`: safety → classifier → decision (no judge yet)
-- [ ] **Urgency floor in code (F-11)**, runs after the classifier and can only *raise* urgency, never lower it; category is unchanged: system down (no heat / no cooling) + vulnerable occupant (infant, elderly, medical, pets) or extreme temperature → at least `high`; same + vulnerable occupant + extreme temperature → `critical`. Tests with `FakeProvider` returning a low urgency.
+- [ ] **Signals (F-35)**: classifier also returns `signals` (ids from the taxonomy, e.g. `churn_risk`) with evidence; the decision adds each signal's `notify` and raises urgency to its `min_urgency` (never lowers it); category and route are unchanged. Eval: signal precision/recall on `gold_signals`.
+- [ ] **Urgency floor in code (F-11)**, runs after the classifier and can only *raise* urgency, never lower it; category is unchanged: system down (no heat / no cooling) + vulnerable occupant (infant, elderly, medical, pets) or extreme temperature → at least `high`. Never raises to `critical`: that is reserved for safety (Appendix A, D27). Tests with `FakeProvider` returning a low urgency.
 - [ ] `triage/store.py`: SQLite decision log
 - [ ] `cli.py classify` and `cli.py eval`
 - [ ] `eval/run_eval.py`: accuracy, macro-F1, per-category P/R/F1, confusion matrix, safety recall, urgency accuracy, cost, latency → `eval/results/<timestamp>/` + `summary.md`
@@ -693,6 +695,8 @@ How this log works:
 | D23 | 2026-11-28 | Sanitizer strips only **boilerplate** (mobile footers like "Sent from my iPhone", confidentiality disclaimers); real signatures are **kept** | Signatures carry the phone number and address the extractor needs (F-06); refines §4.7 "strip signatures" | active | F-03, F-06 | `triage/sanitize.py` |
 | D24 | 2026-11-28 | Quoted history: a reply header cuts what follows only if new text is above it; `>` lines dropped; forwarded messages kept; if nothing new is left, the original body is kept | Inline replies and forwards often hold the real content; never send the LLM an empty email | active | F-03 | `triage/sanitize.py` |
 | D25 | 2026-11-28 | Injection detection runs on the full text (incl. quoted history) after removing invisible characters; spoofed markers and hidden characters are signals too; it is a flag only (forces the judge), never a block | Hidden or quoted injections still count; a false flag costs one judge call | active | F-04 | `triage/sanitize.py` |
+| D26 | 2026-11-28 | **Signals** (`signals:` in the taxonomy, e.g. `churn_risk`) are cross-cutting flags, separate from the single category: they add `notify` targets and a `min_urgency`, but never change the category or route; the dataset has `gold_signals` | A customer about to leave can write about any topic (repair, billing, plans); as a category it would compete with the topic and either the fix or the manager alert would be lost | active | F-35 | `triage/taxonomy.py`, `taxonomies/hvac.yaml`, `triage/dataset.py` |
+| D27 | 2026-11-28 | Urgency `critical` is reserved for safety; code rules (urgency floor F-11, signal `min_urgency`) raise urgency to at most `high` | Matches Appendix A; keeps the critical page (on-call SMS) meaningful | active | F-11, F-35 | PLAN.md §6 v0.2 |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.

@@ -308,3 +308,57 @@ def test_prompt_block_lists_every_category(tax):
 
 def test_prompt_block_is_deterministic(tax):
     assert tax.prompt_block() == copy.deepcopy(tax).prompt_block()
+
+
+# --- Signals (cross-cutting flags such as churn_risk) ------------------------------
+
+
+def make_signal(sig_id: str = "churn_risk", **overrides) -> dict:
+    sig = {
+        "id": sig_id,
+        "label": "Churn risk",
+        "description": "Customer threatens to leave or switch to a competitor.",
+        "notify": ["manager_slack"],
+        "min_urgency": "high",
+    }
+    sig.update(overrides)
+    return sig
+
+
+def test_hvac_has_churn_risk_signal():
+    tax = load_taxonomy(HVAC_PATH)
+    sig = tax.get_signal("churn_risk")
+    assert sig is not None
+    assert sig.min_urgency == "high"
+    assert "manager_slack" in sig.notify
+
+
+def test_signals_are_optional():
+    tax = taxonomy_from_dict(minimal())
+    assert tax.signal_ids == []
+    assert tax.signals_prompt_block() == ""
+
+
+def test_duplicate_signal_id():
+    data = minimal()
+    data["signals"] = [make_signal(), make_signal()]
+    assert_invalid(data, "duplicate signal id")
+
+
+def test_signal_id_cannot_reuse_category_id():
+    data = minimal()
+    data["signals"] = [make_signal("orders")]
+    assert_invalid(data, "already used as a category id")
+
+
+def test_signal_unknown_min_urgency():
+    data = minimal()
+    data["signals"] = [make_signal(min_urgency="asap")]
+    assert_invalid(data, "signals.0.min_urgency")
+
+
+def test_signals_prompt_block_lists_signals():
+    data = minimal()
+    data["signals"] = [make_signal(examples=["I'm switching companies."])]
+    text = taxonomy_from_dict(data).signals_prompt_block()
+    assert "churn_risk" in text and "I'm switching companies." in text

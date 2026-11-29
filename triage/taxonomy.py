@@ -16,12 +16,13 @@ import yaml
 from pydantic import Field, ValidationError, model_validator
 
 from triage.safety import KNOWN_RULE_SETS
-from triage.schemas import ClassifierOutput, Route, StrictModel
+from triage.schemas import ClassifierOutput, Route, StrictModel, Urgency
 
 ID_PATTERN = r"^[a-z][a-z0-9_]{1,40}$"
 MIN_CATEGORIES = 2
 MAX_CATEGORIES = 20
 WARN_ABOVE_CATEGORIES = 15
+MAX_SIGNALS = 10
 
 
 class TaxonomyError(Exception):
@@ -74,6 +75,19 @@ class Fallback(StrictModel):
     route: Route
 
 
+class Signal(StrictModel):
+    """A cross-cutting flag that can apply to an email of ANY category,
+    e.g. churn_risk ("customer may leave"). It adds notifications and can
+    raise urgency; it never changes the category or the main route."""
+
+    id: str = Field(pattern=ID_PATTERN)
+    label: str = Field(min_length=1)
+    description: str = Field(min_length=20)
+    notify: list[str] = Field(default_factory=list)
+    min_urgency: Urgency | None = None  # raise urgency to at least this; never lower it
+    examples: list[str] = Field(default_factory=list)
+
+
 class Taxonomy(StrictModel):
     tenant_id: str = Field(pattern=ID_PATTERN)
     version: int = Field(ge=1)
@@ -86,6 +100,7 @@ class Taxonomy(StrictModel):
     thresholds: Thresholds = Field(default_factory=Thresholds)
     fallback: Fallback
     categories: list[Category] = Field(min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES)
+    signals: list[Signal] = Field(default_factory=list, max_length=MAX_SIGNALS)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Taxonomy:
@@ -102,6 +117,14 @@ class Taxonomy(StrictModel):
                 f"fallback id '{self.fallback.id}' is also used as a category id; "
                 "the fallback is chosen by code, not offered to the LLM"
             )
+
+        signal_ids: set[str] = set()
+        for sig in self.signals:
+            if sig.id in signal_ids:
+                raise ValueError(f"duplicate signal id '{sig.id}'")
+            if sig.id in seen or sig.id == self.fallback.id:
+                raise ValueError(f"signal id '{sig.id}' is already used as a category id")
+            signal_ids.add(sig.id)
 
         unknown = [name for name in self.safety_rule_sets if name not in KNOWN_RULE_SETS]
         if unknown:
@@ -142,6 +165,13 @@ class Taxonomy(StrictModel):
 
     def get(self, category_id: str) -> Category | None:
         return next((c for c in self.categories if c.id == category_id), None)
+
+    @property
+    def signal_ids(self) -> list[str]:
+        return [s.id for s in self.signals]
+
+    def get_signal(self, signal_id: str) -> Signal | None:
+        return next((s for s in self.signals if s.id == signal_id), None)
 
     def category_enum(self) -> type[StrEnum]:
         """A label enum built from the YAML, e.g. for the LLM's JSON schema."""
@@ -185,6 +215,16 @@ class Taxonomy(StrictModel):
             if cat.subtypes:
                 lines.append(f"  Subtypes: {', '.join(cat.subtypes)}")
             for example in cat.examples:
+                lines.append(f'  Example: "{example}"')
+        return "\n".join(lines)
+
+    def signals_prompt_block(self) -> str:
+        """Signal list for the prompt (v0.2). Empty string if the tenant has none."""
+        lines: list[str] = []
+        for sig in self.signals:
+            lines.append(f"- {sig.id}: {sig.label}")
+            lines.append(f"  Description: {' '.join(sig.description.split())}")
+            for example in sig.examples:
                 lines.append(f'  Example: "{example}"')
         return "\n".join(lines)
 
