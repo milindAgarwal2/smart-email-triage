@@ -210,3 +210,44 @@ def test_merge_assigns_final_ids_and_splits():
     # deterministic: merging again gives the same splits
     again = merge(result.candidates, merged[:2], id_prefix="hvac", exclude={"cand-0002"})
     assert [e.split for e in again[2:]] == [e.split for e in new]
+
+
+# --- Variety: avoid repeating names and scenarios --------------------------------------
+
+
+def test_used_names_come_from_sender_addresses():
+    from triage.synth import used_names
+
+    emails = [
+        existing_email(**{"from": "rosa.delgado@example.com"}),
+        existing_email(id="x2", **{"from": "rosa.delgado2@example.com"}),
+        existing_email(id="x3", **{"from": "growth@example.org"}),
+    ]
+    first, last = used_names(emails)
+    assert first == ["Growth", "Rosa"]
+    assert last == ["Delgado"]
+
+
+def test_user_prompt_lists_names_and_subjects_to_avoid():
+    text = user_prompt(
+        [EmailSpec(category="billing")],
+        avoid_surnames=["Delgado", "Okafor"],
+        covered_subjects=["Charged twice AGAIN"],
+    )
+    assert "Delgado, Okafor" in text
+    assert "Charged twice AGAIN" in text
+
+
+def test_later_batches_avoid_names_from_earlier_batches():
+    specs = [EmailSpec(category="emergency")] * (BATCH_SIZE + 1)
+    first_batch = [
+        llm_email(body=f"body {i}", sender_name="Walt Kowalczyk") for i in range(BATCH_SIZE)
+    ]
+    result, fake = run(
+        [{"emails": first_batch}, {"emails": [llm_email(body="last one")]}],
+        specs,
+    )
+    assert "Kowalczyk" not in fake.calls[0].user
+    assert "Kowalczyk" in fake.calls[1].user
+    # subjects already written in this run are listed too
+    assert "No heat" in fake.calls[1].user

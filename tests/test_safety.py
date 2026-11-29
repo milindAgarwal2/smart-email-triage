@@ -25,6 +25,9 @@ MUST_TRIGGER = [
     ("it smells funny like eggs near the furnace", "gas_smell"),  # indirect
     ("kind of an eggy smell when the heat comes on", "gas_smell"),
     ("sulfur smell coming from the utility room", "gas_smell"),
+    # found by the synthetic dataset: gas odorant is described as rotten eggs OR skunk
+    ("the laundry room smells like skunk near the furnace and water heater", "gas_smell"),
+    ("there's a skunky odor in the basement", "gas_smell"),
     ("I think we have a gas leak", "gas_smell"),
     ("the pipe behind the stove is leaking gas", "gas_smell"),
     ("Propane smell outside by the tank", "gas_smell"),

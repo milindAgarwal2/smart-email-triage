@@ -107,6 +107,7 @@ HVAC_GAS_CO: tuple[Rule, ...] = (
             _rx(SMELL + NEAR + r"eggs?\b"),  # smells funny like eggs
             _rx(r"eggy\b"),
             _rx(r"sul(?:f|ph)ur\w*"),
+            _rx(r"skunk\w*"),  # gas odorant smells like rotten eggs or skunk
             _rx(GAS + r"\W+leak\w*"),  # gas leak
             _rx(r"leak\w*\W+(?:\w+\W+){0,2}?" + GAS + r"\b"),  # leaking gas
         ),

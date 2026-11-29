@@ -9,8 +9,8 @@ Configurable LLM triage for **customer emails** of small/medium businesses: safe
 Full list with IDs, milestones and status: **PLAN.md §2A Feature catalog** (F-01 to F-34 in scope, F-40+ deferred). Reference feature IDs in commits, and update their status when done.
 
 ## Current status
-- Milestone: **v0.1 Foundations**, on branch `feat/v0.1-foundations` (not pushed yet). Done-when criteria met: `make test` passes with no API key, safety rules catch 100% of the 13 safety emails, invalid taxonomies fail clearly. (Update this line at the end of each session.)
-- Next: grow the dataset toward ~300 (categories to 20 each; add the name/scenario variety fix first), then PR v0.1 into `main` and start v0.2 (PLAN.md §6).
+- Milestone: **v0.1 Foundations**, on branch `feat/v0.1-foundations` (not pushed yet). Done-when criteria met: `make test` passes with no API key, safety rules catch 100% of the 19 safety emails in the 173-email dataset, invalid taxonomies fail clearly. (Update this line at the end of each session.)
+- Next: 11 emails short of 20 per category (needs API credit, ~$0.20: `python eval/generate_synthetic.py generate --per-category 20 --seed 2`, then show/merge); then PR v0.1 into `main` and start v0.2 (PLAN.md §6).
 
 ## Hard rules (do not break)
 1. **Safety rules live in code** (`triage/safety.py`), run **before** any LLM call, and can never be disabled by config. False negatives are unacceptable; false positives are fine.

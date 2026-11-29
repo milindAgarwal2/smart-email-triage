@@ -18,6 +18,7 @@ import hashlib
 import json
 import random
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -68,7 +69,21 @@ _SCENARIOS = [
     "an office manager at a small business",
     "someone who recently moved to the area",
     "a long-time customer",
+    "a college student in a shared rental house",
+    "a night-shift nurse writing at an odd hour",
+    "a contractor who knows HVAC terms",
+    "someone writing in careful, slightly formal second-language English",
+    "an adult child writing on behalf of an elderly parent",
+    "a church or community hall volunteer",
+    "a landlord who owns one duplex",
+    "a customer with mobility issues who needs a ground-floor visit plan",
+    "a gym or small fitness studio owner",
+    "a remote worker with a home office",
 ]
+
+# Caps on the "avoid" lists sent with each batch (keeps prompts small).
+MAX_AVOID_NAMES = 150
+MAX_COVERED_SUBJECTS = 40
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +223,12 @@ Rules:
 - Follow each email's requirements exactly."""
 
 
-def user_prompt(specs: list[EmailSpec]) -> str:
+def user_prompt(
+    specs: list[EmailSpec],
+    avoid_first_names: Sequence[str] = (),
+    avoid_surnames: Sequence[str] = (),
+    covered_subjects: Sequence[str] = (),
+) -> str:
     lines = [f"Write {len(specs)} emails, in this order:"]
     for i, spec in enumerate(specs, start=1):
         parts = []
@@ -222,7 +242,47 @@ def user_prompt(specs: list[EmailSpec]) -> str:
         if spec.scenario:
             parts.append(f"written by {spec.scenario}")
         lines.append(f"{i}. " + "; ".join(parts))
+    if avoid_surnames:
+        lines.append(
+            "\nUse NEW surnames: do not use any of these: "
+            + ", ".join(avoid_surnames[-MAX_AVOID_NAMES:])
+        )
+    if avoid_first_names:
+        lines.append(
+            "Prefer first names not in this list: "
+            + ", ".join(avoid_first_names[-MAX_AVOID_NAMES:])
+        )
+    if covered_subjects:
+        lines.append(
+            "\nThese situations are already covered; write different ones "
+            "(different problem, setting, business names and details):\n"
+            + "\n".join(f"- {s}" for s in covered_subjects[-MAX_COVERED_SUBJECTS:])
+        )
+    lines.append("Phone numbers: pick varied numbers between 555-0100 and 555-0199.")
     return "\n".join(lines)
+
+
+def used_names(emails: list[DatasetEmail]) -> tuple[list[str], list[str]]:
+    """(first names, surnames) already used, read from sender addresses
+    like rosa.delgado2@example.com. Sorted, without duplicates."""
+    first: set[str] = set()
+    last: set[str] = set()
+    for e in emails:
+        local = e.sender.split("@", 1)[0]
+        parts = [p for p in re.split(r"[^a-z]+", local.lower()) if len(p) > 1]
+        if parts:
+            first.add(parts[0].title())
+        if len(parts) > 1:
+            last.add(parts[-1].title())
+    return sorted(first), sorted(last)
+
+
+def _covered_subjects(emails: list[DatasetEmail], specs: list[EmailSpec]) -> list[str]:
+    """Subjects of emails in the categories this batch asks for (all if any is open)."""
+    wanted = {s.category for s in specs}
+    if None in wanted:
+        return [e.subject for e in emails]
+    return [e.subject for e in emails if e.gold_category in wanted]
 
 
 # ---------------------------------------------------------------------------
@@ -289,8 +349,15 @@ def generate(
 
     for job_no, specs in enumerate(plan.jobs, start=1):
         try:
+            first_names, surnames = used_names(existing + result.candidates)
+            prompt = user_prompt(
+                specs,
+                avoid_first_names=first_names,
+                avoid_surnames=surnames,
+                covered_subjects=_covered_subjects(existing + result.candidates, specs),
+            )
             answer = provider.complete_json(
-                system=system, user=user_prompt(specs), schema=schema, model=model, effort=effort
+                system=system, user=prompt, schema=schema, model=model, effort=effort
             )
         except ProviderError as err:
             result.rejected.append(f"batch {job_no}: {err}")
