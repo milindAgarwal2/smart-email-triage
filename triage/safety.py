@@ -33,8 +33,12 @@ from triage.schemas import EmailIn
 # Between two key words: at least one separator, then up to 3 other words.
 # "smells funny like eggs" -> smells (funny like) eggs
 NEAR = r"\W+(?:\w+\W+){0,3}?"
-# Wider window for combos: up to 8 words in between.
-NEAR_WIDE = r"\W+(?:\w+\W+){0,8}?"
+
+
+def near(words: int) -> str:
+    """Separator plus up to `words` other words in between (used by combos)."""
+    return r"\W+(?:\w+\W+){0," + str(words) + "}?"
+
 
 GAS = r"(?:ga[sz]{1,2}|propane)"  # gas, gass, gaz, propane
 SMELL = r"(?:sme+l+\w*|odou?rs?|stench|stinks?|stinky|fumes?|whiff)"  # not "small"
@@ -43,6 +47,9 @@ APPLIANCE = (
     r"(?:furnace|heater|heating|heat|boiler|unit|vents?|fireplace|stove|"
     r"water\W+heater|ac|a/c|hvac|thermostat)"
 )
+# Words that describe a burning smell without saying "burning":
+# "sharp and hot, like an empty pan", "hot plastic", "charred odor".
+HOT_SMELL = r"(?:hot|overheat\w*|scorch\w*|charr?(?:ed|ing)?|singe\w*|plastic|rubber)"
 CO_SYMPTOM = r"(?:headaches?|dizz\w*|nause\w*|light\W?headed|vomit\w*|throwing\W+up)"
 # Unsafe ways of keeping warm when the heat is out (classic CO poisoning causes).
 FUEL_HEAT_SOURCE = (
@@ -67,8 +74,9 @@ def _rx(pattern: str) -> re.Pattern[str]:
 class Rule:
     name: str
     patterns: tuple[re.Pattern[str], ...]
-    # Each combo is (a, b): fires if a ... b or b ... a appear within NEAR_WIDE.
-    combos: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    # Each combo is (a, b, words): fires if a ... b or b ... a appear with at
+    # most `words` other words in between.
+    combos: tuple[tuple[str, str, int], ...] = field(default_factory=tuple)
 
     def find(self, text: str) -> str | None:
         """Return the first matching snippet, or None."""
@@ -76,9 +84,9 @@ class Rule:
             m = pattern.search(text)
             if m:
                 return m.group(0)
-        for a, b in self.combos:
+        for a, b, words in self.combos:
             for first, second in ((a, b), (b, a)):
-                m = _rx(first + NEAR_WIDE + second + r"\b").search(text)
+                m = _rx(first + near(words) + second + r"\b").search(text)
                 if m:
                     return m.group(0)
         return None
@@ -112,9 +120,9 @@ HVAC_GAS_CO: tuple[Rule, ...] = (
             _rx(CO_DEVICE + NEAR + r"co2?\b"),  # detector says CO
         ),
         combos=(
-            (CO_SYMPTOM, APPLIANCE),  # "headaches when the furnace runs"
-            (FUEL_HEAT_SOURCE, TO_KEEP_WARM),  # "using the oven to heat the house"
-            (FUEL_HEAT_SOURCE, INDOORS),  # "generator in the garage", "grill indoors"
+            (CO_SYMPTOM, APPLIANCE, 8),  # "headaches when the furnace runs"
+            (FUEL_HEAT_SOURCE, TO_KEEP_WARM, 8),  # "using the oven to heat the house"
+            (FUEL_HEAT_SOURCE, INDOORS, 8),  # "generator in the garage", "grill indoors"
         ),
     ),
     Rule(
@@ -125,8 +133,9 @@ HVAC_GAS_CO: tuple[Rule, ...] = (
             _rx(r"smok(?:e|es|ed|ing|ey|y)\b"),
             _rx(r"(?:flames?|on\W+fire|caught\W+fire|fire\W+hazard)\b"),
             _rx(r"scorch\w*"),
-            _rx(r"melt(?:ed|ing|s)?\b"),
+            _rx(r"melt(?:ed|ing|s)?\b(?!\W+down)"),  # not "kids are melting down"
         ),
+        combos=((SMELL, HOT_SMELL, 12),),  # "odor ... sharp and hot, like an empty pan"
     ),
     Rule(
         name="electrical_sparks",

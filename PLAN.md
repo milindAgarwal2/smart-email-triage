@@ -491,7 +491,8 @@ smart-email-triage/
 - [x] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
 - [x] `triage/sanitize.py`: strip quoted replies/boilerplate, cap length, fence, injection heuristic (signatures kept, D23)
 - [x] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels** (plan → generate → show → merge; D28)
-- [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300
+- [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300 (*now 129: 28 hand-written + 101 generated and reviewed; every tag ≥ 5, churn_risk 10, categories 10–24*)
+  - [ ] Before the next generation run: send the names/scenarios already used with each batch, so the generator stops repeating names ("Rosa Delgado" ×3), phone numbers and near-identical scenarios
 - [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
 
 **Done when:** `make test` passes with no API key; safety rules catch 100% of safety-labeled emails in the dataset; invalid taxonomy files fail with clear errors.
@@ -699,6 +700,7 @@ How this log works:
 | D27 | 2026-11-28 | Urgency `critical` is reserved for safety; code rules (urgency floor F-11, signal `min_urgency`) raise urgency to at most `high` | Matches Appendix A; keeps the critical page (on-call SMS) meaningful | active | F-11, F-35 | PLAN.md §6 v0.2 |
 | D28 | 2026-11-29 | Synthetic data: generator model from `GENERATOR_MODEL` (default Claude Opus 5.5, different from the classifier); output goes to `candidates.jsonl` (gitignored) and reaches the dataset only via `merge` after human review; every email is validated against the taxonomy and its requested category/tag/signal; split is assigned deterministically at merge (~20% seed) | Writing varied emails is harder than classifying them, and a different model avoids testing the classifier on its own style; nothing unreviewed becomes a gold label | active | F-22 | `triage/synth.py`, `eval/generate_synthetic.py` |
 | D29 | 2026-11-29 | `AnthropicProvider` uses structured outputs (JSON schema) and turns on the server-side refusal fallback (`fallbacks: "default"`) for models that support it (not Haiku 5.5); any API error, refusal, truncation or bad JSON raises `ProviderError` | One error type for callers to map to needs_human (hard rule #4); a refusal on one model should not drop an email | active | F-19 | `triage/providers.py` |
+| D30 | 2026-11-29 | `scheduling` = changes to an EXISTING appointment, ETA questions, or a booking with no stated purpose; a request to book a new visit for a known purpose takes that purpose's category (tune-up → maintenance, problem → repair/emergency, price → install_quote) | The old wording overlapped with `maintenance` ("booking… when no new problem is described"); found while reviewing generated emails (cand-0029) | active | F-01, F-22 | `taxonomies/hvac.yaml` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.

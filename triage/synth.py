@@ -317,7 +317,8 @@ def generate(
             if problem is None and _normalized(email.body) in seen_bodies:
                 problem = "duplicate body"
             if problem:
-                result.rejected.append(f"{email.id}: {problem}")
+                # label_problems() already starts with the id; avoid "cand-1: cand-1: ..."
+                result.rejected.append(f"{email.id}: {problem.removeprefix(email.id + ': ')}")
                 continue
             seen_bodies.add(_normalized(email.body))
             result.candidates.append(email)

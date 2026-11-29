@@ -63,6 +63,16 @@ MUST_TRIGGER = [
     ("I saw flames in the furnace window", "burning_smell"),
     ("the wires look melted", "burning_smell"),
     ("there are scorch marks on the panel", "burning_smell"),
+    # found by the synthetic dataset (cand-0073): burning described, not named
+    (
+        "a strange odor in the basement near the furnace, sort of sharp and hot, "
+        "like when you leave a pan empty on the stove too long",
+        "burning_smell",
+    ),
+    ("it has a hot smell when the blower runs", "burning_smell"),
+    ("the vents smell hot, like an overheated hair dryer", "burning_smell"),
+    ("smells like hot plastic or rubber in the hallway", "burning_smell"),
+    ("there's a charred kind of odor near the air handler", "burning_smell"),
     # --- electrical_sparks ---
     ("sparks coming from the outdoor unit", "electrical_sparks"),
     ("the thermostat sparked when I touched it", "electrical_sparks"),
@@ -89,6 +99,7 @@ MUST_NOT_TRIGGER = [
     "The furnace smells a little dusty when it first turns on each fall.",
     "Can we reschedule to Monday morning?",
     "Can you replace the filter on my heat pump?",
+    "Quick one, the kids are melting down in the car.",  # found by the dataset (cand-0086)
     "The furnace is out so we are using electric space heaters.",
     "Can you quote a whole-home standby generator?",
     "Our gas stove works fine, the furnace is the problem.",

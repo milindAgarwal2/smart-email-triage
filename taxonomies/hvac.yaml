@@ -66,8 +66,9 @@ categories:
   - id: maintenance
     label: "Maintenance / Tune-up"
     description: >
-      Routine care with no current problem: seasonal tune-up, filter change, or
-      the yearly visit included in a service plan.
+      Routine care with no current problem: seasonal tune-up, filter change,
+      a general check-up of the system, or the yearly visit included in a service
+      plan. Includes requests to BOOK such a visit.
     subtypes: [seasonal_tuneup, filter, plan_visit]
     risk: low
     route: { assign_to: office, sla_minutes: 1440, notify: [] }
@@ -90,9 +91,11 @@ categories:
   - id: scheduling
     label: "Scheduling"
     description: >
-      Booking, rescheduling or cancelling an appointment, or asking when the
-      technician will arrive, when no new problem is described. If the email
-      describes a new problem, classify by the problem instead.
+      Changes to an EXISTING appointment (reschedule, cancel), asking when the
+      technician will arrive, or a booking request that does not say what the
+      visit is for. A request to book a new visit for a known purpose belongs to
+      that purpose (a tune-up is maintenance, a problem is repair or emergency,
+      a price is install_quote).
     subtypes: [book, reschedule, cancel, eta]
     risk: normal
     route: { assign_to: office, sla_minutes: 240, notify: [] }
