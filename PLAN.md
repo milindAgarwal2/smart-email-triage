@@ -490,7 +490,7 @@ smart-email-triage/
 - [x] `triage/registry.py`: load all taxonomies from `TAXONOMY_DIR`, pick by `tenant_id` (step 3b)
 - [x] `triage/safety.py`: `hvac_gas_co` rule set (§4.6)
 - [x] `triage/sanitize.py`: strip quoted replies/boilerplate, cap length, fence, injection heuristic (signatures kept, D23)
-- [ ] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels**
+- [x] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels** (plan → generate → show → merge; D28)
 - [ ] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300
 - [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
 
@@ -498,7 +498,7 @@ smart-email-triage/
 
 ### v0.2: Classifier + baseline eval
 **Tasks**
-- [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests)
+- [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests). *Anthropic + Fake done in v0.1 for the generator; `rules_only` still to do.*
 - [ ] `triage/classifier.py`: prompt from taxonomy (descriptions + examples), fenced email, JSON validation, one retry, fallback
 - [ ] `triage/pipeline.py`: safety → classifier → decision (no judge yet)
 - [ ] **Signals (F-35)**: classifier also returns `signals` (ids from the taxonomy, e.g. `churn_risk`) with evidence; the decision adds each signal's `notify` and raises urgency to its `min_urgency` (never lowers it); category and route are unchanged. Eval: signal precision/recall on `gold_signals`.
@@ -697,6 +697,8 @@ How this log works:
 | D25 | 2026-11-28 | Injection detection runs on the full text (incl. quoted history) after removing invisible characters; spoofed markers and hidden characters are signals too; it is a flag only (forces the judge), never a block | Hidden or quoted injections still count; a false flag costs one judge call | active | F-04 | `triage/sanitize.py` |
 | D26 | 2026-11-28 | **Signals** (`signals:` in the taxonomy, e.g. `churn_risk`) are cross-cutting flags, separate from the single category: they add `notify` targets and a `min_urgency`, but never change the category or route; the dataset has `gold_signals` | A customer about to leave can write about any topic (repair, billing, plans); as a category it would compete with the topic and either the fix or the manager alert would be lost | active | F-35 | `triage/taxonomy.py`, `taxonomies/hvac.yaml`, `triage/dataset.py` |
 | D27 | 2026-11-28 | Urgency `critical` is reserved for safety; code rules (urgency floor F-11, signal `min_urgency`) raise urgency to at most `high` | Matches Appendix A; keeps the critical page (on-call SMS) meaningful | active | F-11, F-35 | PLAN.md §6 v0.2 |
+| D28 | 2026-11-29 | Synthetic data: generator model from `GENERATOR_MODEL` (default Claude Opus 5.5, different from the classifier); output goes to `candidates.jsonl` (gitignored) and reaches the dataset only via `merge` after human review; every email is validated against the taxonomy and its requested category/tag/signal; split is assigned deterministically at merge (~20% seed) | Writing varied emails is harder than classifying them, and a different model avoids testing the classifier on its own style; nothing unreviewed becomes a gold label | active | F-22 | `triage/synth.py`, `eval/generate_synthetic.py` |
+| D29 | 2026-11-29 | `AnthropicProvider` uses structured outputs (JSON schema) and turns on the server-side refusal fallback (`fallbacks: "default"`) for models that support it (not Haiku 5.5); any API error, refusal, truncation or bad JSON raises `ProviderError` | One error type for callers to map to needs_human (hard rule #4); a refusal on one model should not drop an email | active | F-19 | `triage/providers.py` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.

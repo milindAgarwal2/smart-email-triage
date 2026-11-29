@@ -1,4 +1,4 @@
-.PHONY: install test lint format decisions check-data
+.PHONY: install test lint format decisions check-data gen-plan gen-data
 
 install:
 	pip install -e ".[dev]"
@@ -19,3 +19,9 @@ decisions:
 
 check-data:
 	python eval/check_dataset.py
+
+gen-plan:
+	python eval/generate_synthetic.py plan
+
+gen-data:
+	python eval/generate_synthetic.py generate
