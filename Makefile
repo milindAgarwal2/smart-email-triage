@@ -1,4 +1,4 @@
-.PHONY: install test lint format
+.PHONY: install test lint format decisions
 
 install:
 	pip install -e ".[dev]"
@@ -13,3 +13,6 @@ lint:
 format:
 	ruff format .
 	ruff check --fix .
+
+decisions:
+	python scripts/export_decisions.py

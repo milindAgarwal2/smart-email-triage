@@ -35,7 +35,7 @@ make run         # FastAPI on :8000 (v0.5)
 - Python 3.11+, Pydantic v2, pytest, ruff. Type hints on public functions.
 - One milestone per branch: `feat/v0.x-<name>`.
 - Model IDs come from `.env`/config, never hard-coded.
-- When a design decision changes, update PLAN.md §11 (decision log).
+- **Decision log** (PLAN.md §11): add a row for every design decision. Never rewrite or delete a row; to change one, add a new row and mark the old one `superseded by Dxx`. Mention decision ids in commit messages. Run `make decisions` to refresh `docs/decision_log.xlsx` (generated; never edit it by hand).
 - At the end of each session: tick the PLAN.md §6 checkboxes and update "Current status" above.
 
 ## Related repo
