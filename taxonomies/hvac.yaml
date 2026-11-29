@@ -139,6 +139,15 @@ categories:
       - "Your technician Sam was fantastic, thank you!"
       - "We are a marketing agency offering SEO services for HVAC companies."
 
+# F-11: code raises urgency to at least `min_urgency` (never lowers it, never to
+# critical) when the system is down AND someone vulnerable is home (infant,
+# elderly, medical, pets) or the temperature is extreme. The words it looks for
+# are in triage/rules.py; this section only says which labels mean "system down".
+urgency_floor:
+  min_urgency: high
+  system_down:
+    emergency: [no_heat, no_cooling]
+
 # Cross-cutting flags: can apply to an email of ANY category. They add
 # notifications and can raise urgency, but never change the category or route.
 signals:

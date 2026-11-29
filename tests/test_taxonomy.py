@@ -390,3 +390,40 @@ def test_prompt_block_without_examples(tax):
         assert cat.id in text
     assert "Example:" not in tax.signals_prompt_block(examples=False)
     assert "Example:" in tax.signals_prompt_block()
+
+
+# --- v0.2: urgency floor config (F-11) and the critical cap (D27) -----------------
+
+
+def test_hvac_urgency_floor():
+    floor = load_taxonomy(HVAC_PATH).urgency_floor
+    assert floor.min_urgency == "high"
+    assert floor.system_down == {"emergency": ["no_heat", "no_cooling"]}
+
+
+def test_urgency_floor_is_optional():
+    assert taxonomy_from_dict(minimal()).urgency_floor is None
+
+
+def test_urgency_floor_unknown_category():
+    data = minimal()
+    data["urgency_floor"] = {"system_down": {"made_up": []}}
+    assert_invalid(data, "urgency_floor", "made_up")
+
+
+def test_urgency_floor_unknown_subtype():
+    data = minimal()
+    data["urgency_floor"] = {"system_down": {"orders": ["zzz"]}}
+    assert_invalid(data, "urgency_floor", "zzz")
+
+
+def test_urgency_floor_cannot_be_critical():
+    data = minimal()
+    data["urgency_floor"] = {"min_urgency": "critical", "system_down": {"orders": []}}
+    assert_invalid(data, "critical")
+
+
+def test_signal_min_urgency_cannot_be_critical():
+    data = minimal()
+    data["signals"] = [make_signal(min_urgency="critical")]
+    assert_invalid(data, "critical")

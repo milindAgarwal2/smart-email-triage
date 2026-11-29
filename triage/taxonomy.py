@@ -88,6 +88,19 @@ class Signal(StrictModel):
     examples: list[str] = Field(default_factory=list)
 
 
+class UrgencyFloor(StrictModel):
+    """F-11: when the system is down AND someone vulnerable is home or the
+    temperature is extreme, code raises urgency to at least `min_urgency`.
+
+    `system_down` maps a category id to the subtypes that mean "system down"
+    (an empty list means every subtype). The vulnerable / extreme-temperature
+    detection itself lives in `triage/rules.py`.
+    """
+
+    min_urgency: Urgency = Urgency.HIGH
+    system_down: dict[str, list[str]] = Field(min_length=1)
+
+
 class Taxonomy(StrictModel):
     tenant_id: str = Field(pattern=ID_PATTERN)
     version: int = Field(ge=1)
@@ -101,6 +114,7 @@ class Taxonomy(StrictModel):
     fallback: Fallback
     categories: list[Category] = Field(min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES)
     signals: list[Signal] = Field(default_factory=list, max_length=MAX_SIGNALS)
+    urgency_floor: UrgencyFloor | None = None  # F-11 (v0.2)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Taxonomy:
@@ -125,6 +139,14 @@ class Taxonomy(StrictModel):
             if sig.id in seen or sig.id == self.fallback.id:
                 raise ValueError(f"signal id '{sig.id}' is already used as a category id")
             signal_ids.add(sig.id)
+            if sig.min_urgency == Urgency.CRITICAL:
+                raise ValueError(
+                    f"signal '{sig.id}': min_urgency cannot be critical "
+                    "(critical is reserved for safety, D27)"
+                )
+
+        if self.urgency_floor is not None:
+            self._check_urgency_floor(self.urgency_floor)
 
         unknown = [name for name in self.safety_rule_sets if name not in KNOWN_RULE_SETS]
         if unknown:
@@ -155,6 +177,22 @@ class Taxonomy(StrictModel):
                 stacklevel=2,
             )
         return self
+
+    def _check_urgency_floor(self, floor: UrgencyFloor) -> None:
+        if floor.min_urgency == Urgency.CRITICAL:
+            raise ValueError(
+                "urgency_floor.min_urgency cannot be critical "
+                "(critical is reserved for safety, D27)"
+            )
+        for cat_id, subtypes in floor.system_down.items():
+            category = self.get(cat_id)
+            if category is None:
+                raise ValueError(f"urgency_floor.system_down: unknown category '{cat_id}'")
+            bad = [sub for sub in subtypes if sub not in category.subtypes]
+            if bad:
+                raise ValueError(
+                    f"urgency_floor.system_down: subtype(s) {bad} are not in category '{cat_id}'"
+                )
 
     # --- Lookups ------------------------------------------------------------
 
