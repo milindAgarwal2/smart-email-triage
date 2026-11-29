@@ -199,3 +199,26 @@ def test_rules_never_change_the_classifier_output(tax):
     before = o.model_dump()
     apply_rules(o, tax, "No heat and we have a newborn.")
     assert o.model_dump() == before
+
+
+# --- Signal SLA cap (D36): shortens the route's SLA, never lengthens it -------------
+
+
+def test_signal_shortens_a_long_sla(tax):
+    o = out(category="billing", subtype="dispute", signals=[{"id": "churn_risk"}])
+    r = apply_rules(o, tax, "Charged twice AGAIN. I'm disputing it with my bank.")
+    assert r.sla_minutes == 60  # billing route is 1440
+    assert "sla 1440->60: signal churn_risk" in r.adjustments
+
+
+def test_signal_never_lengthens_a_short_sla(tax):
+    o = out(urgency="high", signals=[{"id": "churn_risk"}])  # emergency route: 15 min
+    r = apply_rules(o, tax, "No heat again. Third time.")
+    assert r.sla_minutes == 15
+    assert not any(a.startswith("sla") for a in r.adjustments)
+
+
+def test_no_signal_keeps_category_sla(tax):
+    r = apply_rules(out(category="billing", subtype="invoice", urgency="low"), tax, "Invoice?")
+    assert r.sla_minutes == 1440
+    assert r.adjustments == ()

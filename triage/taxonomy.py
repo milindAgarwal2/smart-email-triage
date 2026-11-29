@@ -85,6 +85,8 @@ class Signal(StrictModel):
     description: str = Field(min_length=20)
     notify: list[str] = Field(default_factory=list)
     min_urgency: Urgency | None = None  # raise urgency to at least this; never lower it
+    # Cap the category route's SLA at this many minutes; never lengthens it (D36).
+    max_sla_minutes: int | None = Field(default=None, ge=0)
     examples: list[str] = Field(default_factory=list)
 
 

@@ -427,3 +427,13 @@ def test_signal_min_urgency_cannot_be_critical():
     data = minimal()
     data["signals"] = [make_signal(min_urgency="critical")]
     assert_invalid(data, "critical")
+
+
+def test_hvac_churn_risk_caps_sla():
+    assert load_taxonomy(HVAC_PATH).get_signal("churn_risk").max_sla_minutes == 60
+
+
+def test_signal_max_sla_cannot_be_negative():
+    data = minimal()
+    data["signals"] = [make_signal(max_sla_minutes=-5)]
+    assert_invalid(data, "max_sla_minutes")

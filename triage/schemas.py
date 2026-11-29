@@ -193,6 +193,7 @@ class Decision(StrictModel):
 
     decision_id: str = Field(min_length=1)
     tenant_id: str = Field(min_length=1)
+    message_id: str | None = None  # links the decision back to its email
     taxonomy_version: int = Field(ge=1)  # stored with every label (hard rule #5)
     category: str = Field(min_length=1)
     label: str = Field(min_length=1)
@@ -200,16 +201,22 @@ class Decision(StrictModel):
     secondary_categories: list[str] = Field(default_factory=list)
     urgency: Urgency
     sentiment: Sentiment | None = None  # None when a safety rule decided without the LLM
+    # The classifier's self-reported confidence; None if no model answered.
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     needs_human: bool = False
     candidates: list[str] = Field(default_factory=list)
     decided_by: DecidedBy
     safety_rule_hit: str | None = None
     route: Route
     extracted: ExtractedFields = Field(default_factory=ExtractedFields)
+    signals: list[SignalHit] = Field(default_factory=list)  # F-35
+    adjustments: list[str] = Field(default_factory=list)  # why code changed urgency (D34)
+    injection_suspected: bool = False
+    error: str | None = None  # why it fell back to needs_human
     judge: JudgeSummary = Field(default_factory=JudgeSummary)
     models: ModelsUsed = Field(default_factory=ModelsUsed)
     latency_ms: int = Field(default=0, ge=0)
-    cost_usd: float = Field(default=0.0, ge=0.0)
+    cost_usd: float | None = Field(default=0.0, ge=0.0)  # None: a model's price is unknown
 
     @model_validator(mode="after")
     def _safety_decisions_are_consistent(self) -> Decision:

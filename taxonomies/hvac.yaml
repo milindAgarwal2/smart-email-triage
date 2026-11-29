@@ -160,6 +160,7 @@ signals:
       (a late technician, a small mistake) is NOT churn risk on its own.
     notify: [manager_slack]
     min_urgency: high
+    max_sla_minutes: 60    # a customer about to leave should not wait a day
     examples:
       - "Third visit and it still doesn't work. Fix it or I'm calling someone else."
       - "Your competitor quoted $2,000 less. Match it or we'll go with them."

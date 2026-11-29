@@ -3,6 +3,7 @@
     rules = apply_rules(classifier_output, taxonomy, email_text)
     rules.urgency       # final urgency
     rules.notify        # extra notify targets (from signals)
+    rules.sla_minutes   # final SLA (the category route's, maybe shortened by a signal)
     rules.adjustments   # one line per change, for the decision log
 
 What they do, in this order:
@@ -12,8 +13,9 @@ What they do, in this order:
 2. Urgency floor (F-11): if the taxonomy's `urgency_floor` says this label
    means "system down", and someone vulnerable is home or the temperature is
    extreme, raise urgency to at least `min_urgency` (never `critical`).
-3. Signals (F-35): each signal adds its `notify` targets and raises urgency
-   to at least its `min_urgency`.
+3. Signals (F-35): each signal adds its `notify` targets, raises urgency
+   to at least its `min_urgency`, and caps the SLA at its `max_sla_minutes`
+   (D36; it can shorten the SLA, never lengthen it).
 
 The category is never changed, and the classifier's output is not modified:
 the eval can compare the model's urgency with the final one.
@@ -43,6 +45,7 @@ HOT_MIN_F = 95  # at or above: extreme heat
 class RulesResult:
     urgency: Urgency
     notify: tuple[str, ...]  # extra targets, added to the category route's notify
+    sla_minutes: int  # final SLA; never longer than the category route's
     adjustments: tuple[str, ...]  # human-readable, e.g. "urgency normal->high: ..."
 
 
@@ -130,6 +133,10 @@ def apply_rules(out: ClassifierOutput, taxonomy: Taxonomy, text: str) -> RulesRe
     urgency = Urgency(out.urgency)
     adjustments: list[str] = []
     notify: list[str] = []
+    category = taxonomy.get(out.category)
+    if category is None:  # already rejected by check_classifier_output; be safe
+        raise ValueError(f"unknown category '{out.category}'")
+    sla = category.route.sla_minutes
 
     def set_urgency(new: Urgency, why: str) -> None:
         nonlocal urgency
@@ -170,5 +177,10 @@ def apply_rules(out: ClassifierOutput, taxonomy: Taxonomy, text: str) -> RulesRe
                 notify.append(target)
         if signal.min_urgency is not None:
             raise_to(signal.min_urgency, f"signal {signal.id}")
+        if signal.max_sla_minutes is not None and signal.max_sla_minutes < sla:
+            adjustments.append(f"sla {sla}->{signal.max_sla_minutes}: signal {signal.id}")
+            sla = signal.max_sla_minutes
 
-    return RulesResult(urgency=urgency, notify=tuple(notify), adjustments=tuple(adjustments))
+    return RulesResult(
+        urgency=urgency, notify=tuple(notify), sla_minutes=sla, adjustments=tuple(adjustments)
+    )
