@@ -390,7 +390,7 @@ Body is capped (e.g. 8,000 chars after stripping quoted replies and signatures).
 - **Anthropic Claude** (primary): classifier = a fast/cheap model (e.g. Claude Haiku tier); judge = a stronger model (e.g. Claude Sonnet tier). Model IDs live in config/env, not code.
 - Optional local model (e.g. Qwen GGUF via llama-cpp, reusing the doc-intelligence-rag pattern) as an alternative classifier for comparison.
 - `rules_only` fallback (no API key): safety rules + simple keyword map → otherwise `needs_human`. Lets anyone clone and run tests without keys.
-- Temperature 0 for classifier and judge.
+- No sampling parameters (current Claude models reject `temperature`); answers are fixed by structured outputs, depth by `effort` (D33).
 - Record token usage → `cost_usd` per decision.
 
 ### 4.11 Storage
@@ -702,6 +702,8 @@ How this log works:
 | D29 | 2026-11-29 | `AnthropicProvider` uses structured outputs (JSON schema) and turns on the server-side refusal fallback (`fallbacks: "default"`) for models that support it (not Haiku 5.5); any API error, refusal, truncation or bad JSON raises `ProviderError` | One error type for callers to map to needs_human (hard rule #4); a refusal on one model should not drop an email | active | F-19 | `triage/providers.py` |
 | D30 | 2026-11-29 | `scheduling` = changes to an EXISTING appointment, ETA questions, or a booking with no stated purpose; a request to book a new visit for a known purpose takes that purpose's category (tune-up → maintenance, problem → repair/emergency, price → install_quote) | The old wording overlapped with `maintenance` ("booking… when no new problem is described"); found while reviewing generated emails (cand-0029) | active | F-01, F-22 | `taxonomies/hvac.yaml` |
 | D31 | 2026-11-29 | Each generation batch is sent the first names and surnames already used (existing dataset + earlier batches in the run) and the subjects already covered in its categories, plus a wider list of writer scenarios | The first run repeated names and near-identical scenarios; after the fix, no surname was reused | active | F-22 | `triage/synth.py` |
+| D32 | 2026-11-29 | An unknown or duplicate **signal** id in the classifier's answer is dropped; an unknown **category** is retried once, then `needs_human` | Signals are extras (notify + min urgency); a bad one must not block routing of an otherwise valid label | active | F-35, F-05 | `triage/taxonomy.py` `check_classifier_output` |
+| D33 | 2026-11-29 | No `temperature`/`top_p` on Claude calls (Haiku 5.5 rejects them; adaptive thinking is on by default). Classifier uses `effort: low`, `max_tokens` 4,000; output fixed by structured outputs. Provider errors are not retried by the classifier (the SDK already retries network errors) | Replaces PLAN §4.10 "temperature 0", which the current models do not accept | active | F-05, F-19 | `triage/classifier.py` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.

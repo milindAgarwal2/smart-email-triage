@@ -362,3 +362,31 @@ def test_signals_prompt_block_lists_signals():
     data["signals"] = [make_signal(examples=["I'm switching companies."])]
     text = taxonomy_from_dict(data).signals_prompt_block()
     assert "churn_risk" in text and "I'm switching companies." in text
+
+
+# --- v0.2: signals in classifier output, examples on/off ----------------------
+
+
+def test_unknown_signals_are_dropped_not_rejected(tax):
+    # D32: a bad signal id is dropped; it never sends the email to a human.
+    out = tax.check_classifier_output(
+        classifier_output(
+            signals=[
+                {"id": "churn_risk", "evidence": "I'm calling someone else"},
+                {"id": "made_up", "evidence": "x"},
+                {"id": "churn_risk", "evidence": "duplicate"},
+            ]
+        )
+    )
+    assert [s.id for s in out.signals] == ["churn_risk"]
+    assert out.signals[0].evidence == "I'm calling someone else"
+
+
+def test_prompt_block_without_examples(tax):
+    # Zero-shot vs few-shot (v0.2 eval): examples can be left out of the prompt.
+    text = tax.prompt_block(examples=False)
+    assert "Example:" not in text
+    for cat in tax.categories:
+        assert cat.id in text
+    assert "Example:" not in tax.signals_prompt_block(examples=False)
+    assert "Example:" in tax.signals_prompt_block()

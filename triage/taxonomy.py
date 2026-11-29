@@ -186,6 +186,7 @@ class Taxonomy(StrictModel):
           the caller retries once, then falls back to needs_human
         - `subtype` not in that category -> None (PLAN.md §4.3)
         - `secondary_categories`: unknown ids, the primary and duplicates are dropped
+        - `signals`: unknown ids and duplicates are dropped (D32)
 
         Returns a corrected copy; the input is not modified.
         """
@@ -202,29 +203,41 @@ class Taxonomy(StrictModel):
             if cid != out.category and self.get(cid) is not None and cid not in secondary:
                 secondary.append(cid)
 
-        return out.model_copy(update={"subtype": subtype, "secondary_categories": secondary})
+        signals = []
+        seen_signals: set[str] = set()
+        for hit in out.signals:
+            if self.get_signal(hit.id) is not None and hit.id not in seen_signals:
+                signals.append(hit)
+                seen_signals.add(hit.id)
+
+        return out.model_copy(
+            update={"subtype": subtype, "secondary_categories": secondary, "signals": signals}
+        )
 
     # --- Prompt text ----------------------------------------------------------
 
-    def prompt_block(self) -> str:
-        """Category list for the classifier/judge system prompt (PLAN.md App. B)."""
+    def prompt_block(self, examples: bool = True) -> str:
+        """Category list for the classifier/judge system prompt (PLAN.md App. B).
+
+        `examples=False` leaves out the YAML examples (zero-shot).
+        """
         lines: list[str] = []
         for cat in self.categories:
             lines.append(f"- {cat.id}: {cat.label}")
             lines.append(f"  Description: {' '.join(cat.description.split())}")
             if cat.subtypes:
                 lines.append(f"  Subtypes: {', '.join(cat.subtypes)}")
-            for example in cat.examples:
+            for example in cat.examples if examples else []:
                 lines.append(f'  Example: "{example}"')
         return "\n".join(lines)
 
-    def signals_prompt_block(self) -> str:
+    def signals_prompt_block(self, examples: bool = True) -> str:
         """Signal list for the prompt (v0.2). Empty string if the tenant has none."""
         lines: list[str] = []
         for sig in self.signals:
             lines.append(f"- {sig.id}: {sig.label}")
             lines.append(f"  Description: {' '.join(sig.description.split())}")
-            for example in sig.examples:
+            for example in sig.examples if examples else []:
                 lines.append(f'  Example: "{example}"')
         return "\n".join(lines)
 

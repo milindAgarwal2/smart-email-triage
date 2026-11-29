@@ -118,12 +118,19 @@ class ExtractedFields(StrictModel):
     callback_phone: str | None = None
 
 
+class SignalHit(StrictModel):
+    """A cross-cutting signal the classifier found (e.g. churn_risk), with a quote."""
+
+    id: str = Field(min_length=1)
+    evidence: str = Field(default="", max_length=MAX_FREE_TEXT_CHARS)
+
+
 class ClassifierOutput(StrictModel):
     """The classifier LLM's answer (PLAN.md §4.3).
 
     Checked here: types, ranges, fixed vocabularies, no extra fields.
     Checked later against the taxonomy: `category` is a known id, `subtype`
-    belongs to that category, `secondary_categories` are known ids.
+    belongs to that category, `secondary_categories` and `signals` are known ids.
     """
 
     category: str = Field(min_length=1)
@@ -136,6 +143,8 @@ class ClassifierOutput(StrictModel):
     reason: str = Field(default="", max_length=MAX_FREE_TEXT_CHARS)
     evidence: str = Field(default="", max_length=MAX_FREE_TEXT_CHARS)
     extracted: ExtractedFields = Field(default_factory=ExtractedFields)
+    # Checked against the taxonomy's signal ids; unknown ones are dropped (D32).
+    signals: list[SignalHit] = Field(default_factory=list)
     injection_suspected: bool = False
 
 
