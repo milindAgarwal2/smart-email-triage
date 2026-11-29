@@ -100,10 +100,10 @@ Every feature discussed during planning, with an ID, target milestone and status
 ### Core triage
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
-| F-01 | **Configurable taxonomy** | Labels, descriptions, subtypes, examples, risk, routing and thresholds come from `taxonomies/<tenant>.yaml`; validated at startup; no code change to add or rename labels | v0.1 | planned |
-| F-02 | **Safety rules** | Code-level keyword/regex rule sets (HVAC: gas, CO, burning smell, sparks) run before the LLM; `critical` urgency + on-call alert; cannot be disabled by config | v0.1 | planned |
-| F-03 | **Email sanitizer** | Strips quoted reply chains and signatures, caps length, fences untrusted text, strips spoofed markers | v0.1 | planned |
-| F-04 | **Prompt-injection detection** | Heuristic `injection_suspected` flag; flagged emails always go to the judge; output schema-validated | v0.1–v0.2 | planned |
+| F-01 | **Configurable taxonomy** | Labels, descriptions, subtypes, examples, risk, routing and thresholds come from `taxonomies/<tenant>.yaml`; validated at startup; no code change to add or rename labels | v0.1 | done |
+| F-02 | **Safety rules** | Code-level keyword/regex rule sets (HVAC: gas, CO, burning smell, sparks) run before the LLM; `critical` urgency + on-call alert; cannot be disabled by config | v0.1 | done |
+| F-03 | **Email sanitizer** | Strips quoted reply chains and signatures, caps length, fences untrusted text, strips spoofed markers | v0.1 | done |
+| F-04 | **Prompt-injection detection** | Heuristic `injection_suspected` flag; flagged emails always go to the judge; output schema-validated | v0.1–v0.2 | in progress (flag done; forcing the judge is v0.3) |
 | F-05 | **LLM classifier** | Category + subtype + secondary categories (multi-intent) + urgency + sentiment + confidence + reason + quoted evidence, as validated JSON | v0.2 | planned |
 | F-06 | **Field extraction** | Address, equipment, brand, model/serial, symptom, since-when, vulnerable occupant, customer reference, preferred time window, callback phone | v0.2 | planned |
 | F-07 | **LLM judge (verifier)** | Blind re-classification, then critique on disagreement; verdict agree / disagree / unsure + error type | v0.3 | planned |
@@ -123,21 +123,21 @@ Every feature discussed during planning, with an ID, target milestone and status
 ### Multi-business
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
-| F-16 | **Multi-tenant isolation** | Separate taxonomy, data and vector collection per business; tenant filter enforced everywhere | v0.1 (design), v0.4 (enforced) | planned |
-| F-17 | **Taxonomy versioning** | `taxonomy_version` stored on every decision/example; label mapping for renamed or merged categories in eval | v0.1–v0.4 | planned |
-| F-18 | **New-business onboarding** | Write a YAML → generate synthetic emails → review → eval → go live | v0.6 (documented with 2nd example) | planned |
+| F-16 | **Multi-tenant isolation** | Separate taxonomy, data and vector collection per business; tenant filter enforced everywhere | v0.1 (design), v0.4 (enforced) | in progress (design + registry done; storage/retrieval enforcement v0.4) |
+| F-17 | **Taxonomy versioning** | `taxonomy_version` stored on every decision/example; label mapping for renamed or merged categories in eval | v0.1–v0.4 | in progress (`version` field done; storing it per label + label mapping later) |
+| F-18 | **New-business onboarding** | Write a YAML → generate synthetic emails → review → eval → go live | v0.6 (documented with 2nd example) | in progress (registry done: add a YAML, no code; walkthrough v0.6) |
 
 ### Providers and cost
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
-| F-19 | **Provider abstraction** | Claude (classifier = fast tier, judge = stronger tier); optional local model; model IDs in config | v0.2 | planned |
+| F-19 | **Provider abstraction** | Claude (classifier = fast tier, judge = stronger tier); optional local model; model IDs in config | v0.2 | in progress (Anthropic provider done in v0.1; local model optional) |
 | F-20 | **Rules-only mode** | Runs with no API key (safety rules + keyword map → otherwise needs_human); tests never need a key | v0.2 | planned |
 | F-21 | **Cost and latency tracking** | Tokens → `cost_usd` and `latency_ms` per decision | v0.2 | planned |
 
 ### Evaluation
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
-| F-22 | **Synthetic dataset generator** | LLM-generated labeled emails per category + edge-case tags; hand-reviewed; eval/seed splits | v0.1 | planned |
+| F-22 | **Synthetic dataset generator** | LLM-generated labeled emails per category + edge-case tags; hand-reviewed; eval/seed splits | v0.1 | done |
 | F-23 | **Classifier eval** | Accuracy, macro-F1, per-category P/R/F1, confusion matrix, safety recall, urgency/subtype accuracy, cost, latency | v0.2 | planned |
 | F-24 | **Judge calibration** | Judge vs gold, disagreement precision, error catch rate, confidence reliability table, threshold tuning, same vs different model, critique-only vs blind | v0.3 | planned |
 | F-25 | **Strategy comparison** | Zero-shot vs few-shot vs retrieval-augmented results table/chart | v0.4 | planned |
@@ -153,7 +153,7 @@ Every feature discussed during planning, with an ID, target milestone and status
 | F-31 | **Gmail demo mode** | Dedicated test Gmail account connected via n8n (OAuth) | v0.5 (optional) | planned |
 | F-32 | **Docker Compose** | `api` + `n8n` + `mailpit` with one command | v0.5 | planned |
 | F-33 | **CI** | GitHub Actions: lint + tests without API key | v0.6 | planned |
-| F-35 | **Business-risk signals** | Cross-cutting flags from the taxonomy (`signals:`, e.g. `churn_risk`) that apply to any category: extra notifications + minimum urgency, never a different category | v0.1 (config + dataset), v0.2 (classifier + routing) | in progress |
+| F-35 | **Business-risk signals** | Cross-cutting flags from the taxonomy (`signals:`, e.g. `churn_risk`) that apply to any category: extra notifications + minimum urgency, never a different category | v0.1 (config + dataset), v0.2 (classifier + routing) | in progress (config + dataset done; classifier + routing v0.2) |
 | F-34 | **Second example taxonomy** | e.g. SaaS support, to prove the design is generic | v0.6 | planned |
 
 ### Deferred (backlog, not in current scope)
@@ -493,7 +493,7 @@ smart-email-triage/
 - [x] `eval/generate_synthetic.py`: generate emails per category incl. edge cases (§7.2); **hand-review the labels** (plan → generate → show → merge; D28)
 - [x] `data/hvac/emails_synthetic.jsonl`: start with ~100, grow to ~300 (*v0.1 done at 184: 28 hand-written + 156 generated and reviewed; every category ≥ 20, every tag ≥ 5, churn_risk 11; total generation cost $2.26. Grow toward ~300 in v0.2 as the eval needs it*)
   - [x] Before the next generation run: send the names/scenarios already used with each batch, so the generator stops repeating names ("Rosa Delgado" ×3), phone numbers and near-identical scenarios (D31; names fixed, phone numbers still repeat)
-- [ ] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py`
+- [x] Tests: `test_taxonomy.py`, `test_safety.py`, `test_sanitize.py`, `test_schemas.py` (plus registry, dataset, providers, synth, decision-log tests: 277 in total)
 
 **Done when:** `make test` passes with no API key; safety rules catch 100% of safety-labeled emails in the dataset; invalid taxonomy files fail with clear errors.
 
