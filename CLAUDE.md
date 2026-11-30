@@ -9,8 +9,8 @@ Configurable LLM triage for **customer emails** of small/medium businesses: safe
 Full list with IDs, milestones and status: **PLAN.md §2A Feature catalog** (F-01 to F-34 in scope, F-40+ deferred). Reference feature IDs in commits, and update their status when done.
 
 ## Current status
-- Milestone: **v0.1 Foundations: done** (merged to `main` via PR #1, 2026-11-29). 184-email dataset, safety recall 100% (20/20), 277 tests with no API key. Features done: F-01, F-02, F-03, F-22; in progress: F-04, F-16, F-17, F-18, F-19, F-35 (PLAN.md §2A). (Update this line at the end of each session.)
-- Next: **v0.2 Classifier + baseline eval** on branch `feat/v0.2-classifier` (PLAN.md §6).
+- Milestone: **v0.2 Classifier + baseline eval: done** on branch `feat/v0.2-classifier` (2026-11-29, not merged yet). Claude Haiku 5.5 zero-shot on 154 eval emails: accuracy 95.5%, macro-F1 0.956, urgency 87.7% (after the D42 prompt change), safety recall 100%, ~$0.00045 per email; rules-only (no key) 40.9%. 471 tests with no API key. Features done: F-01 to F-03, F-05, F-10 to F-12, F-20 to F-23, F-26, F-35; in progress: F-04, F-06, F-09, F-16 to F-19, F-28 (PLAN.md §2A). (Update this line at the end of each session.)
+- Next: merge v0.2 (PR), then **v0.3 Judge + calibration** on `feat/v0.3-judge` (PLAN.md §6).
 
 ## Hard rules (do not break)
 1. **Safety rules live in code** (`triage/safety.py`), run **before** any LLM call, and can never be disabled by config. False negatives are unacceptable; false positives are fine.

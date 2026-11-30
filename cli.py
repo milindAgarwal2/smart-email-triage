@@ -2,6 +2,7 @@
 
     python cli.py classify email.json                  # EmailIn JSON
     python cli.py eval --rules-only                    # same as eval/run_eval.py
+    python cli.py gen-data plan                        # same as eval/generate_synthetic.py
     python cli.py classify msg.eml --tenant hvac_demo  # raw email file
     cat email.json | python cli.py classify -          # JSON from stdin
 
@@ -38,6 +39,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from triage.evaluation import eval_main
+from triage.generation import gen_main
 from triage.pipeline import run_pipeline
 from triage.providers import Provider, ProviderError, classifier_from_env, load_env
 from triage.registry import UnknownTenantError, load_registry
@@ -213,14 +215,20 @@ def build_parser() -> argparse.ArgumentParser:
     classify.add_argument("--no-save", action="store_true", help="do not log the decision")
     classify.set_defaults(func=cmd_classify)
 
-    # Listed for --help only: main() hands `eval ...` to eval_main unparsed.
+    # Listed for --help only: main() hands `eval ...` and `gen-data ...` on unparsed.
     commands.add_parser("eval", help="score on the eval split (options: eval/run_eval.py --help)")
+    commands.add_parser(
+        "gen-data",
+        help="synthetic emails: plan / generate / show / merge (options: gen-data --help)",
+    )
     return parser
 
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["eval"]:
         return eval_main(argv[1:])  # all options belong to eval/run_eval.py
+    if argv[:1] == ["gen-data"]:
+        return gen_main(argv[1:])  # all options belong to eval/generate_synthetic.py
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

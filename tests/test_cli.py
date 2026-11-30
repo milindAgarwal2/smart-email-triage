@@ -272,3 +272,30 @@ def test_eval_subcommand_passes_options_through(monkeypatch):
     monkeypatch.setattr(cli, "eval_main", lambda argv: seen.setdefault("argv", argv) and 0)
     assert cli.main(["eval", "--rules-only", "--limit", "3"]) == 0
     assert seen["argv"] == ["--rules-only", "--limit", "3"]
+
+
+# --- cli.py gen-data passes everything to eval/generate_synthetic.py ----------------------
+
+
+def test_gen_data_subcommand_passes_options_through(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cli, "gen_main", lambda argv: seen.setdefault("argv", argv) and 0)
+    assert cli.main(["gen-data", "plan", "--per-category", "2"]) == 0
+    assert seen["argv"] == ["plan", "--per-category", "2"]
+
+
+def test_gen_data_show_reads_candidates_without_api_key(capsys, tmp_path):
+    # `show` and `merge` never call the API; a real dataset row serves as a candidate.
+    dataset = Path("data/hvac/emails_synthetic.jsonl")
+    first = dataset.read_text(encoding="utf-8").splitlines()[0]
+    (tmp_path / "candidates.jsonl").write_text(first + "\n", encoding="utf-8")
+    data = tmp_path / "emails_synthetic.jsonl"
+    code = cli.main(["gen-data", "show", "--data", str(data), "--n", "1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "showing 1 of 1 candidates" in out
+
+
+def test_gen_data_missing_candidates_is_an_error_not_a_crash(capsys, tmp_path):
+    data = tmp_path / "emails_synthetic.jsonl"
+    assert cli.main(["gen-data", "show", "--data", str(data)]) == 1
