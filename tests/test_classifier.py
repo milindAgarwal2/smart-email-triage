@@ -229,3 +229,13 @@ def test_injection_flag_from_sanitizer_is_kept(tax):
 def test_wrong_tenant_is_a_programming_error(tax):
     with pytest.raises(ValueError, match="tenant"):
         classify(email(tenant_id="other_tenant"), tax, FakeProvider([answer()]), MODEL)
+
+
+def test_urgency_guidance_makes_normal_the_default(tax):
+    # v0.2 baseline: 37 of 43 urgency misses were gold normal -> model low (D42).
+    prompt = system_prompt(tax)
+    guidance = next(line for line in prompt.splitlines() if line.startswith("- urgency:"))
+    assert "When unsure between normal and low, choose normal." in guidance
+    assert "book a visit" in guidance
+    # The instructions are shared by every tenant: no domain words (hard rule #2).
+    assert "tune-up" not in guidance

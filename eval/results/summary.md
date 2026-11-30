@@ -9,3 +9,4 @@ under `eval/results/` (not committed). Accuracy counts needs_human as wrong.
 | 2026-11-29 18:36 | zero_shot | claude-haiku-5-5 | 10 | 90.0% | 0.867 | 0.0% | 100.0% | 70.0% | $0.00033 | 3945 | 0c9c8ec | 20261129-183636-zero_shot |
 | 2026-11-29 18:36 | zero_shot | claude-haiku-5-5 | 154 | 94.8% | 0.949 | 0.0% | 100.0% | 72.1% | $0.00044 | 2346 | 0c9c8ec | 20261129-183659-zero_shot |
 | 2026-11-29 18:41 | few_shot | claude-haiku-5-5 | 154 | 93.5% | 0.937 | 0.0% | 100.0% | 76.6% | $0.00048 | 2432 | 0c9c8ec | 20261129-184111-few_shot |
+| 2026-11-29 20:26 | zero_shot | claude-haiku-5-5 | 154 | 95.5% | 0.956 | 0.0% | 100.0% | 87.7% | $0.00045 | 2173 | 5987b59* | 20261129-202630-zero_shot |

@@ -142,7 +142,10 @@ How to answer:
 email (usually empty).
 - urgency: critical = danger to people only; high = system down, vulnerable occupants \
 (infant, elderly, medical, pets) in extreme heat or cold, or commercial refrigeration; \
-normal = the default; low = information, praise, plans for the future.
+normal = the default: the customer wants something done (book a visit, get a quote, fix \
+a problem, answer a question about their account, order or bill); low = nothing for us \
+to act on soon: praise, vendors, job seekers, general questions, or plans with no \
+timeframe ("sometime next year"). When unsure between normal and low, choose normal.
 {safety}- confidence: 0.0 to 1.0. Give a low value when the email is ambiguous; do not \
 guess with high confidence.
 - reason: one short sentence. evidence: a short exact quote from the email.
