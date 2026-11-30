@@ -362,3 +362,115 @@ def test_signals_prompt_block_lists_signals():
     data["signals"] = [make_signal(examples=["I'm switching companies."])]
     text = taxonomy_from_dict(data).signals_prompt_block()
     assert "churn_risk" in text and "I'm switching companies." in text
+
+
+# --- v0.2: signals in classifier output, examples on/off ----------------------
+
+
+def test_unknown_signals_are_dropped_not_rejected(tax):
+    # D32: a bad signal id is dropped; it never sends the email to a human.
+    out = tax.check_classifier_output(
+        classifier_output(
+            signals=[
+                {"id": "churn_risk", "evidence": "I'm calling someone else"},
+                {"id": "made_up", "evidence": "x"},
+                {"id": "churn_risk", "evidence": "duplicate"},
+            ]
+        )
+    )
+    assert [s.id for s in out.signals] == ["churn_risk"]
+    assert out.signals[0].evidence == "I'm calling someone else"
+
+
+def test_prompt_block_without_examples(tax):
+    # Zero-shot vs few-shot (v0.2 eval): examples can be left out of the prompt.
+    text = tax.prompt_block(examples=False)
+    assert "Example:" not in text
+    for cat in tax.categories:
+        assert cat.id in text
+    assert "Example:" not in tax.signals_prompt_block(examples=False)
+    assert "Example:" in tax.signals_prompt_block()
+
+
+# --- v0.2: urgency floor config (F-11) and the critical cap (D27) -----------------
+
+
+def test_hvac_urgency_floor():
+    floor = load_taxonomy(HVAC_PATH).urgency_floor
+    assert floor.min_urgency == "high"
+    assert floor.system_down == {"emergency": ["no_heat", "no_cooling"]}
+
+
+def test_urgency_floor_is_optional():
+    assert taxonomy_from_dict(minimal()).urgency_floor is None
+
+
+def test_urgency_floor_unknown_category():
+    data = minimal()
+    data["urgency_floor"] = {"system_down": {"made_up": []}}
+    assert_invalid(data, "urgency_floor", "made_up")
+
+
+def test_urgency_floor_unknown_subtype():
+    data = minimal()
+    data["urgency_floor"] = {"system_down": {"orders": ["zzz"]}}
+    assert_invalid(data, "urgency_floor", "zzz")
+
+
+def test_urgency_floor_cannot_be_critical():
+    data = minimal()
+    data["urgency_floor"] = {"min_urgency": "critical", "system_down": {"orders": []}}
+    assert_invalid(data, "critical")
+
+
+def test_signal_min_urgency_cannot_be_critical():
+    data = minimal()
+    data["signals"] = [make_signal(min_urgency="critical")]
+    assert_invalid(data, "critical")
+
+
+def test_hvac_churn_risk_caps_sla():
+    assert load_taxonomy(HVAC_PATH).get_signal("churn_risk").max_sla_minutes == 60
+
+
+def test_signal_max_sla_cannot_be_negative():
+    data = minimal()
+    data["signals"] = [make_signal(max_sla_minutes=-5)]
+    assert_invalid(data, "max_sla_minutes")
+
+
+# --- Keywords for rules-only mode (F-20, D37) ----------------------------------------
+
+
+def test_keywords_are_optional_and_normalized():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["  Order   NUMBER ", "tracking"]
+    tax = taxonomy_from_dict(data)
+    assert tax.get("orders").keywords == ["order number", "tracking"]
+    assert tax.get("returns").keywords == []
+
+
+def test_blank_keyword_is_invalid():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["   "]
+    assert_invalid(data, "blank")
+
+
+def test_duplicate_keyword_in_one_category_is_invalid():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["tracking", "Tracking"]
+    assert_invalid(data, "duplicate keyword", "tracking")
+
+
+def test_same_keyword_in_two_categories_is_invalid():
+    # It would always match both, so it could never decide anything.
+    data = minimal()
+    data["categories"][0]["keywords"] = ["refund"]
+    data["categories"][1]["keywords"] = ["REFUND"]
+    assert_invalid(data, "refund", "orders", "returns")
+
+
+def test_hvac_safety_category_has_no_keywords():
+    # Safety is decided by the rules in code (hard rule #1), never by keywords.
+    tax = load_taxonomy(HVAC_PATH)
+    assert tax.get(tax.safety_category).keywords == []

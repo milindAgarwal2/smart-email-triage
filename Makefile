@@ -1,4 +1,4 @@
-.PHONY: install test lint format decisions check-data gen-plan gen-data
+.PHONY: install test lint format decisions check-data gen-plan gen-data eval eval-rules eval-dry
 
 install:
 	pip install -e ".[dev]"
@@ -25,3 +25,12 @@ gen-plan:
 
 gen-data:
 	python eval/generate_synthetic.py generate
+
+eval-rules:
+	python eval/run_eval.py --rules-only
+
+eval-dry:
+	python eval/run_eval.py --dry-run
+
+eval:
+	python eval/run_eval.py

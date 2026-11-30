@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from triage.safety import KNOWN_RULE_SETS
 from triage.schemas import ClassifierOutput, Route, StrictModel, Urgency
@@ -52,6 +52,22 @@ class Category(StrictModel):
     risk: Risk
     route: Route
     examples: list[str] = Field(default_factory=list)
+    # Rules-only mode (F-20, D37): whole-word, case-insensitive phrases.
+    # Stored lowercased with single spaces.
+    keywords: list[str] = Field(default_factory=list)
+
+    @field_validator("keywords")
+    @classmethod
+    def _normalize_keywords(cls, keywords: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for kw in keywords:
+            clean = " ".join(kw.lower().split())
+            if not clean:
+                raise ValueError("a keyword cannot be blank")
+            if clean in normalized:
+                raise ValueError(f"duplicate keyword '{clean}'")
+            normalized.append(clean)
+        return normalized
 
     @model_validator(mode="after")
     def _unique_subtypes(self) -> Category:
@@ -85,7 +101,22 @@ class Signal(StrictModel):
     description: str = Field(min_length=20)
     notify: list[str] = Field(default_factory=list)
     min_urgency: Urgency | None = None  # raise urgency to at least this; never lower it
+    # Cap the category route's SLA at this many minutes; never lengthens it (D36).
+    max_sla_minutes: int | None = Field(default=None, ge=0)
     examples: list[str] = Field(default_factory=list)
+
+
+class UrgencyFloor(StrictModel):
+    """F-11: when the system is down AND someone vulnerable is home or the
+    temperature is extreme, code raises urgency to at least `min_urgency`.
+
+    `system_down` maps a category id to the subtypes that mean "system down"
+    (an empty list means every subtype). The vulnerable / extreme-temperature
+    detection itself lives in `triage/rules.py`.
+    """
+
+    min_urgency: Urgency = Urgency.HIGH
+    system_down: dict[str, list[str]] = Field(min_length=1)
 
 
 class Taxonomy(StrictModel):
@@ -101,6 +132,7 @@ class Taxonomy(StrictModel):
     fallback: Fallback
     categories: list[Category] = Field(min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES)
     signals: list[Signal] = Field(default_factory=list, max_length=MAX_SIGNALS)
+    urgency_floor: UrgencyFloor | None = None  # F-11 (v0.2)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Taxonomy:
@@ -111,6 +143,14 @@ class Taxonomy(StrictModel):
             if cat_id in seen:
                 raise ValueError(f"duplicate category id '{cat_id}'")
             seen.add(cat_id)
+
+        owner: dict[str, str] = {}
+        for cat in self.categories:
+            for kw in cat.keywords:
+                if kw in owner:
+                    # It would always match two categories, so it could never decide.
+                    raise ValueError(f"keyword '{kw}' is used by both '{owner[kw]}' and '{cat.id}'")
+                owner[kw] = cat.id
 
         if self.fallback.id in seen:
             raise ValueError(
@@ -125,6 +165,14 @@ class Taxonomy(StrictModel):
             if sig.id in seen or sig.id == self.fallback.id:
                 raise ValueError(f"signal id '{sig.id}' is already used as a category id")
             signal_ids.add(sig.id)
+            if sig.min_urgency == Urgency.CRITICAL:
+                raise ValueError(
+                    f"signal '{sig.id}': min_urgency cannot be critical "
+                    "(critical is reserved for safety, D27)"
+                )
+
+        if self.urgency_floor is not None:
+            self._check_urgency_floor(self.urgency_floor)
 
         unknown = [name for name in self.safety_rule_sets if name not in KNOWN_RULE_SETS]
         if unknown:
@@ -156,6 +204,22 @@ class Taxonomy(StrictModel):
             )
         return self
 
+    def _check_urgency_floor(self, floor: UrgencyFloor) -> None:
+        if floor.min_urgency == Urgency.CRITICAL:
+            raise ValueError(
+                "urgency_floor.min_urgency cannot be critical "
+                "(critical is reserved for safety, D27)"
+            )
+        for cat_id, subtypes in floor.system_down.items():
+            category = self.get(cat_id)
+            if category is None:
+                raise ValueError(f"urgency_floor.system_down: unknown category '{cat_id}'")
+            bad = [sub for sub in subtypes if sub not in category.subtypes]
+            if bad:
+                raise ValueError(
+                    f"urgency_floor.system_down: subtype(s) {bad} are not in category '{cat_id}'"
+                )
+
     # --- Lookups ------------------------------------------------------------
 
     @property
@@ -186,6 +250,7 @@ class Taxonomy(StrictModel):
           the caller retries once, then falls back to needs_human
         - `subtype` not in that category -> None (PLAN.md §4.3)
         - `secondary_categories`: unknown ids, the primary and duplicates are dropped
+        - `signals`: unknown ids and duplicates are dropped (D32)
 
         Returns a corrected copy; the input is not modified.
         """
@@ -202,29 +267,41 @@ class Taxonomy(StrictModel):
             if cid != out.category and self.get(cid) is not None and cid not in secondary:
                 secondary.append(cid)
 
-        return out.model_copy(update={"subtype": subtype, "secondary_categories": secondary})
+        signals = []
+        seen_signals: set[str] = set()
+        for hit in out.signals:
+            if self.get_signal(hit.id) is not None and hit.id not in seen_signals:
+                signals.append(hit)
+                seen_signals.add(hit.id)
+
+        return out.model_copy(
+            update={"subtype": subtype, "secondary_categories": secondary, "signals": signals}
+        )
 
     # --- Prompt text ----------------------------------------------------------
 
-    def prompt_block(self) -> str:
-        """Category list for the classifier/judge system prompt (PLAN.md App. B)."""
+    def prompt_block(self, examples: bool = True) -> str:
+        """Category list for the classifier/judge system prompt (PLAN.md App. B).
+
+        `examples=False` leaves out the YAML examples (zero-shot).
+        """
         lines: list[str] = []
         for cat in self.categories:
             lines.append(f"- {cat.id}: {cat.label}")
             lines.append(f"  Description: {' '.join(cat.description.split())}")
             if cat.subtypes:
                 lines.append(f"  Subtypes: {', '.join(cat.subtypes)}")
-            for example in cat.examples:
+            for example in cat.examples if examples else []:
                 lines.append(f'  Example: "{example}"')
         return "\n".join(lines)
 
-    def signals_prompt_block(self) -> str:
+    def signals_prompt_block(self, examples: bool = True) -> str:
         """Signal list for the prompt (v0.2). Empty string if the tenant has none."""
         lines: list[str] = []
         for sig in self.signals:
             lines.append(f"- {sig.id}: {sig.label}")
             lines.append(f"  Description: {' '.join(sig.description.split())}")
-            for example in sig.examples:
+            for example in sig.examples if examples else []:
                 lines.append(f'  Example: "{example}"')
         return "\n".join(lines)
 

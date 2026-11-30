@@ -1,0 +1,314 @@
+"""Tests for triage/evaluation.py: the eval runner (PLAN.md §6 v0.2, §7.3).
+
+A tiny temporary dataset, rules-only or FakeProvider: no key, $0.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from triage.dataset import load_dataset
+from triage.evaluation import estimate_cost, pick_emails, run_eval
+from triage.providers import FakeProvider, ProviderError
+from triage.taxonomy import load_taxonomy
+
+HVAC_PATH = Path(__file__).resolve().parents[1] / "taxonomies" / "hvac.yaml"
+
+
+@pytest.fixture(scope="module")
+def tax():
+    return load_taxonomy(HVAC_PATH)
+
+
+def row(id_, category, subject, body, *, urgency="normal", subtype=None, split="eval", **kw):
+    data = {
+        "id": id_,
+        "subject": subject,
+        "body": body,
+        "from": "pat@example.com",
+        "gold_category": category,
+        "gold_subtype": subtype,
+        "gold_urgency": urgency,
+        "gold_secondary": [],
+        "gold_signals": [],
+        "tags": [],
+        "split": split,
+        "source": "hand",
+    }
+    data.update(kw)
+    return data
+
+
+ROWS = [
+    # rules-only: safety rule -> right
+    row("e1", "safety_hazard", "Gas", "I smell gas in the kitchen.", urgency="critical",
+        subtype="gas_smell", tags=["safety_indirect"]),
+    # rules-only: keyword "invoice" -> billing, right
+    row("e2", "billing", "Invoice", "Please resend the invoice.", subtype="invoice"),
+    # rules-only: keyword "no heat" + newborn -> emergency/high, right
+    row("e3", "emergency", "No heat", "We have no heat and a newborn.", urgency="high",
+        subtype="no_heat", tags=["vulnerable_occupant"]),
+    # rules-only: no keyword -> needs_human (wrong)
+    row("e4", "feedback_other", "Hi", "Are you open Saturdays?", subtype="general",
+        tags=["vague"]),
+    # rules-only: "tune-up" -> maintenance, but gold is scheduling (wrong)
+    row("e5", "scheduling", "Visit", "When is my tune-up?", subtype="eta",
+        gold_signals=["churn_risk"]),
+    # seed: must never be scored (hard rule #6)
+    row("s1", "billing", "Invoice", "Invoice please.", split="seed"),
+]  # fmt: skip
+
+
+@pytest.fixture
+def dataset(tmp_path):
+    path = tmp_path / "emails.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+    return load_dataset(path)
+
+
+def answer(category, subtype=None, urgency="normal", confidence=0.9, signals=()):
+    return {
+        "category": category,
+        "subtype": subtype,
+        "secondary_categories": [],
+        "urgency": urgency,
+        "sentiment": "neutral",
+        "confidence": confidence,
+        "reason": "",
+        "evidence": "",
+        "extracted": {},
+        "signals": [{"id": s, "evidence": "x"} for s in signals],
+        "injection_suspected": False,
+    }
+
+
+def go(dataset, tax, tmp_path, provider=None, model=None, **kw):
+    return run_eval(
+        dataset,
+        tax,
+        provider,
+        model,
+        results_root=tmp_path / "results",
+        summary_path=tmp_path / "results" / "summary.md",
+        **kw,
+    )
+
+
+# --- Which emails are scored ------------------------------------------------------------
+
+
+def test_seed_rows_are_never_scored(dataset, tax, tmp_path):
+    run = go(dataset, tax, tmp_path)
+    ids = [json.loads(line)["id"] for line in (run.out_dir / "predictions.jsonl").open()]
+    assert "s1" not in ids
+    assert run.metrics["n"] == 5
+    assert run.metrics["n_seed_skipped"] == 1
+
+
+def test_limit_takes_categories_in_turn(dataset):
+    picked = pick_emails(dataset, limit=3)
+    # round-robin over gold categories, first email of each in file order
+    assert [e.id for e in picked] == ["e1", "e2", "e3"]
+    assert all(e.split == "eval" for e in pick_emails(dataset))
+
+
+# --- Rules-only metrics (worked out by hand from ROWS) ----------------------------------
+
+
+def test_rules_only_metrics(dataset, tax, tmp_path):
+    m = go(dataset, tax, tmp_path).metrics
+
+    assert m["mode"] == "rules_only"
+    assert m["accuracy"] == pytest.approx(3 / 5)  # e1, e2, e3
+    assert m["needs_human_rate"] == pytest.approx(1 / 5)  # e4
+    assert m["accuracy_decided"] == pytest.approx(3 / 4)
+    assert m["safety"]["recall"] == 1.0
+    assert m["safety"]["missed"] == []
+    # urgency: e1 critical, e2 normal, e3 high, e4 normal (fallback), e5 normal -> 5/5
+    assert m["urgency_accuracy"] == 1.0
+    # subtype is only scored where the category is right and gold has one:
+    # e1 gas_smell (safety rule gives gas_smell), e2 and e3 (keywords give none)
+    assert m["subtype_accuracy"] == pytest.approx(1 / 3)
+    assert m["signals"]["recall"] == 0.0  # rules-only finds no signals
+    assert m["per_tag"]["vulnerable_occupant"] == {"n": 1, "accuracy": 1.0}
+    assert m["per_tag"]["vague"] == {"n": 1, "accuracy": 0.0}
+    assert m["cost"]["total_usd"] == 0.0
+    assert m["stopped_early"] is False
+
+
+def test_run_details_are_recorded(dataset, tax, tmp_path):
+    run_info = go(dataset, tax, tmp_path).metrics["run"]
+    assert run_info["taxonomy_version"] == tax.version
+    assert run_info["taxonomy_hash"]
+    assert run_info["prompt_hash"] is None  # no prompt in rules-only
+    assert "git_commit" in run_info and "git_dirty" in run_info
+    assert run_info["date"]
+
+
+# --- Output files ---------------------------------------------------------------------
+
+
+def test_all_output_files_are_written(dataset, tax, tmp_path):
+    run = go(dataset, tax, tmp_path)
+    assert run.out_dir.parent == tmp_path / "results"
+    assert run.out_dir.name.endswith("-rules_only")
+    for name in ("predictions.jsonl", "metrics.json", "confusion.csv", "report.md"):
+        assert (run.out_dir / name).exists(), name
+
+    first = json.loads((run.out_dir / "predictions.jsonl").read_text().splitlines()[0])
+    assert {"id", "gold_category", "category", "correct", "decided_by", "decision"} <= set(first)
+
+    csv_text = (run.out_dir / "confusion.csv").read_text()
+    assert csv_text.splitlines()[0].startswith("gold \\ predicted,safety_hazard,")
+    assert "needs_human" in csv_text.splitlines()[0]
+
+
+def test_summary_md_gets_one_row_per_run(dataset, tax, tmp_path):
+    go(dataset, tax, tmp_path)
+    go(dataset, tax, tmp_path)
+    text = (tmp_path / "results" / "summary.md").read_text()
+    rows = [line for line in text.splitlines() if "| rules_only |" in line]
+    assert len(rows) == 2
+    assert text.count("| Date |") == 1  # header written once
+
+
+def test_two_runs_in_the_same_second_get_different_folders(dataset, tax, tmp_path):
+    a = go(dataset, tax, tmp_path)
+    b = go(dataset, tax, tmp_path)
+    assert a.out_dir != b.out_dir
+
+
+# --- Safety recall below 1.0 is a FAIL ------------------------------------------------------
+
+
+def test_missed_safety_email_is_a_fail(tax, tmp_path):
+    # A safety email the rules do not catch and the model gets wrong.
+    path = tmp_path / "emails.jsonl"
+    hidden = row("x1", "safety_hazard", "Hmm", "There is a faint odd odour upstairs.",
+                 urgency="critical")  # fmt: skip
+    path.write_text(json.dumps(hidden) + "\n")
+    fake = FakeProvider([answer("repair", "other")])
+    run = go(load_dataset(path), tax, tmp_path, fake, "test-model")
+
+    assert run.metrics["safety"]["recall"] == 0.0
+    assert run.metrics["safety"]["missed"] == ["x1"]
+    report = (run.out_dir / "report.md").read_text()
+    assert "FAIL" in report.split("\n## ")[0]  # at the top, before any section
+
+
+# --- Model mode with FakeProvider -----------------------------------------------------
+
+
+def test_model_mode_scores_confidence_and_signals(dataset, tax, tmp_path):
+    # e1 is decided by the safety rule: no call. Four scripted answers for e2..e5.
+    fake = FakeProvider(
+        [
+            answer("billing", "invoice", confidence=0.95),
+            answer("emergency", "no_heat", urgency="high", confidence=0.9),
+            answer("feedback_other", "general", confidence=0.6),
+            answer("scheduling", "eta", confidence=0.85, signals=["churn_risk"]),
+        ]
+    )
+    run = go(dataset, tax, tmp_path, fake, "test-model", few_shot=True)
+    m = run.metrics
+
+    assert len(fake.calls) == 4
+    assert "Example:" in fake.calls[0].system  # few-shot reached the classifier
+    assert m["mode"] == "few_shot"
+    assert run.out_dir.name.endswith("-few_shot")
+    assert m["model"] == "test-model"
+    assert m["accuracy"] == 1.0
+    assert m["macro_f1"] == 1.0
+    assert m["signals"]["recall"] == 1.0 and m["signals"]["precision"] == 1.0
+    assert m["run"]["prompt_hash"]
+    assert sum(b["n"] for b in m["calibration"]) == 4  # the safety email has no confidence
+
+
+def test_zero_shot_is_the_default(dataset, tax, tmp_path):
+    fake = FakeProvider([answer("billing")] * 4)
+    run = go(dataset, tax, tmp_path, fake, "test-model")
+    assert run.metrics["mode"] == "zero_shot"
+    assert "Example:" not in fake.calls[0].system
+
+
+def test_unknown_price_makes_cost_unknown(dataset, tax, tmp_path, monkeypatch):
+    import triage.providers as providers
+
+    class PricelessFake(FakeProvider):
+        def complete_json(self, **kw):
+            result = super().complete_json(**kw)
+            return providers.JsonResult(result.data, providers.Usage(10, 20, None), result.model)
+
+    fake = PricelessFake([answer("billing")] * 4)
+    m = go(dataset, tax, tmp_path, fake, "unpriced-model").metrics
+    assert m["cost"]["total_usd"] is None  # never reported as $0
+
+
+# --- Stop early when the provider keeps failing ------------------------------------------
+
+
+def test_stops_after_five_provider_errors_in_a_row(tax, tmp_path):
+    path = tmp_path / "emails.jsonl"
+    rows = [row(f"r{i}", "billing", "Invoice", f"Invoice {i} please.") for i in range(8)]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    fake = FakeProvider([ProviderError("credit balance too low")] * 8)
+
+    run = go(load_dataset(path), tax, tmp_path, fake, "test-model")
+
+    assert len(fake.calls) == 5
+    assert run.metrics["stopped_early"] is True
+    assert run.metrics["n"] == 5  # scored what it processed
+    assert run.metrics["provider_errors"] == 5
+    assert "STOPPED EARLY" in (run.out_dir / "report.md").read_text()
+    assert "stopped early" in (tmp_path / "results" / "summary.md").read_text()
+
+
+def test_a_success_resets_the_error_count(tax, tmp_path):
+    path = tmp_path / "emails.jsonl"
+    rows = [row(f"r{i}", "billing", "Invoice", f"Invoice {i} please.") for i in range(9)]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    errors = [ProviderError("overloaded")] * 4
+    fake = FakeProvider([*errors, answer("billing"), *errors])
+
+    run = go(load_dataset(path), tax, tmp_path, fake, "test-model")
+    assert run.metrics["stopped_early"] is False
+    assert run.metrics["n"] == 9
+
+
+# --- Dry run: cost estimate, never calls a provider ----------------------------------------
+
+
+def test_estimate_counts_only_emails_that_reach_the_model(dataset, tax):
+    est = estimate_cost(dataset, tax, "claude-haiku-5-5")
+    assert est.n_emails == 5
+    assert est.n_model_calls == 4  # e1 is decided by the safety rule
+    assert est.input_tokens > 0
+    assert 0 < est.low_usd < est.high_usd
+
+
+def test_few_shot_prompt_costs_more(dataset, tax):
+    zero = estimate_cost(dataset, tax, "claude-haiku-5-5")
+    few = estimate_cost(dataset, tax, "claude-haiku-5-5", few_shot=True)
+    assert few.input_tokens > zero.input_tokens
+
+
+def test_estimate_for_an_unpriced_model_is_unknown(dataset, tax):
+    est = estimate_cost(dataset, tax, "unpriced-model")
+    assert est.low_usd is None and est.high_usd is None
+
+
+def test_untracked_files_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+
+    calls = []
+
+    def fake_git(*args):
+        calls.append(args)
+        return "" if args[0] == "status" else "abc1234"
+
+    monkeypatch.setattr(evaluation, "_git", fake_git)
+    run = go(dataset, tax, tmp_path)
+    assert ("status", "--porcelain", "--untracked-files=no") in calls
+    assert run.metrics["run"]["git_dirty"] is False
+    assert "| abc1234 |" in (tmp_path / "results" / "summary.md").read_text()

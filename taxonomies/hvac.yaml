@@ -22,6 +22,9 @@ fallback:
   label: "Needs Human Review"
   route: { assign_to: reviewer, sla_minutes: 60, notify: [] }
 
+# keywords: used only in rules-only mode (no API key, F-20, D37). Whole words,
+# any case. Exactly one category matching decides; none or several -> needs_human.
+# safety_hazard has none: the safety rules in code handle it.
 categories:
   - id: safety_hazard
     label: "Safety Hazard"
@@ -46,6 +49,7 @@ categories:
     subtypes: [no_heat, no_cooling, water_leak, wont_turn_on]
     risk: high
     route: { assign_to: dispatch, sla_minutes: 15, notify: [dispatch_slack] }
+    keywords: ["no heat", "no cooling", "no ac", "no a/c", "no air conditioning", "won't turn on", "wont turn on", "stopped working", "water leak", "leaking water"]
     examples:
       - "Furnace stopped working last night and it's 20 degrees out."
       - "Water is pouring out of the AC unit in the attic onto the ceiling."
@@ -59,6 +63,7 @@ categories:
     subtypes: [noise, weak_airflow, thermostat, uneven_temps, short_cycling, error_code, other]
     risk: normal
     route: { assign_to: dispatch, sla_minutes: 240, notify: [] }
+    keywords: ["noise", "noisy", "rattling", "grinding", "squealing", "weak airflow", "short cycling", "error code", "thermostat"]
     examples:
       - "Our AC is making a loud rattling noise when it kicks on."
       - "Upstairs bedrooms are always 5 degrees warmer than downstairs."
@@ -72,6 +77,7 @@ categories:
     subtypes: [seasonal_tuneup, filter, plan_visit]
     risk: low
     route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    keywords: ["tune-up", "tune up", "tuneup", "filter change", "replace the filter", "check-up", "checkup"]
     examples:
       - "I'd like to book a fall furnace tune-up before it gets cold."
       - "Can someone come replace our filters? It's been about six months."
@@ -84,6 +90,7 @@ categories:
     subtypes: [ac, furnace, heat_pump, mini_split, ductwork, iaq]
     risk: high
     route: { assign_to: sales, sla_minutes: 120, notify: [] }
+    keywords: ["quote", "estimate", "how much would", "mini-split", "mini split", "ductless", "new furnace", "new heat pump", "replace our", "replacing the"]
     examples:
       - "Our AC is 18 years old. How much would a new heat pump cost?"
       - "Looking for a quote on a ductless mini-split for the garage office."
@@ -99,6 +106,7 @@ categories:
     subtypes: [book, reschedule, cancel, eta]
     risk: normal
     route: { assign_to: office, sla_minutes: 240, notify: [] }
+    keywords: ["reschedule", "cancel my appointment", "cancel the appointment", "move my appointment", "move our appointment", "what time", "eta", "running late"]
     examples:
       - "Can we move Thursday's appointment to Friday morning?"
       - "What time is the technician arriving today?"
@@ -111,6 +119,7 @@ categories:
     subtypes: [invoice, payment, dispute, financing, rebate]
     risk: normal
     route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    keywords: ["invoice", "bill", "billing", "charged", "payment", "refund", "late fee", "financing", "rebate"]
     examples:
       - "I was charged twice for the repair on invoice 4471."
       - "Do you offer financing for a new furnace?"
@@ -123,6 +132,7 @@ categories:
     subtypes: [warranty_claim, parts_warranty, plan_renewal, plan_cancel, membership]
     risk: normal
     route: { assign_to: office, sla_minutes: 1440, notify: [] }
+    keywords: ["warranty", "service plan", "maintenance plan", "membership"]
     examples:
       - "Is the compressor still under warranty? It was installed in 2022."
       - "I'd like to cancel my maintenance plan when it renews."
@@ -135,9 +145,19 @@ categories:
     subtypes: [complaint, praise, review, permit, general, non_customer]
     risk: normal
     route: { assign_to: manager, sla_minutes: 1440, notify: [] }
+    keywords: ["complaint", "review", "permit", "great job", "great work", "unsubscribe", "seo"]
     examples:
       - "Your technician Sam was fantastic, thank you!"
       - "We are a marketing agency offering SEO services for HVAC companies."
+
+# F-11: code raises urgency to at least `min_urgency` (never lowers it, never to
+# critical) when the system is down AND someone vulnerable is home (infant,
+# elderly, medical, pets) or the temperature is extreme. The words it looks for
+# are in triage/rules.py; this section only says which labels mean "system down".
+urgency_floor:
+  min_urgency: high
+  system_down:
+    emergency: [no_heat, no_cooling]
 
 # Cross-cutting flags: can apply to an email of ANY category. They add
 # notifications and can raise urgency, but never change the category or route.
@@ -151,6 +171,7 @@ signals:
       (a late technician, a small mistake) is NOT churn risk on its own.
     notify: [manager_slack]
     min_urgency: high
+    max_sla_minutes: 60    # a customer about to leave should not wait a day
     examples:
       - "Third visit and it still doesn't work. Fix it or I'm calling someone else."
       - "Your competitor quoted $2,000 less. Match it or we'll go with them."

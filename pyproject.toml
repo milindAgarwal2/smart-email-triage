@@ -29,6 +29,7 @@ include = ["triage*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["."]  # so tests can import cli.py from the repo root
 
 [tool.ruff]
 line-length = 100

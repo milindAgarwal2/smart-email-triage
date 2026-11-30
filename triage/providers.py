@@ -84,6 +84,19 @@ def model_from_env(var: str) -> str:
     return value
 
 
+def classifier_from_env() -> tuple[AnthropicProvider, str]:
+    """Claude for the classifier: needs ANTHROPIC_API_KEY and CLASSIFIER_MODEL.
+
+    Raises ProviderError with a clear message if either is missing.
+    """
+    if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        raise ProviderError(
+            "ANTHROPIC_API_KEY is not set; add it to .env, or use --rules-only (no key, $0)"
+        )
+    model = model_from_env("CLASSIFIER_MODEL")
+    return AnthropicProvider(), model
+
+
 def load_env() -> None:
     """Load .env into the environment (CLI entry points only, never in tests)."""
     from dotenv import load_dotenv
