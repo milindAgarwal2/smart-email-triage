@@ -330,7 +330,8 @@ def _short_hash(text: str) -> str:
 def _run_info(
     taxonomy: Taxonomy, provider: Provider | None, few_shot: bool, now: datetime
 ) -> dict[str, Any]:
-    status = _git("status", "--porcelain")
+    # Only changes to tracked files count: new result folders must not mark a run dirty.
+    status = _git("status", "--porcelain", "--untracked-files=no")
     prompt_hash = None
     if provider is not None:
         prompt = system_prompt(taxonomy, few_shot=few_shot)

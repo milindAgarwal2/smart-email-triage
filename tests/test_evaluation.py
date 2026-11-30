@@ -296,3 +296,19 @@ def test_few_shot_prompt_costs_more(dataset, tax):
 def test_estimate_for_an_unpriced_model_is_unknown(dataset, tax):
     est = estimate_cost(dataset, tax, "unpriced-model")
     assert est.low_usd is None and est.high_usd is None
+
+
+def test_untracked_files_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+
+    calls = []
+
+    def fake_git(*args):
+        calls.append(args)
+        return "" if args[0] == "status" else "abc1234"
+
+    monkeypatch.setattr(evaluation, "_git", fake_git)
+    run = go(dataset, tax, tmp_path)
+    assert ("status", "--porcelain", "--untracked-files=no") in calls
+    assert run.metrics["run"]["git_dirty"] is False
+    assert "| abc1234 |" in (tmp_path / "results" / "summary.md").read_text()
