@@ -437,3 +437,40 @@ def test_signal_max_sla_cannot_be_negative():
     data = minimal()
     data["signals"] = [make_signal(max_sla_minutes=-5)]
     assert_invalid(data, "max_sla_minutes")
+
+
+# --- Keywords for rules-only mode (F-20, D37) ----------------------------------------
+
+
+def test_keywords_are_optional_and_normalized():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["  Order   NUMBER ", "tracking"]
+    tax = taxonomy_from_dict(data)
+    assert tax.get("orders").keywords == ["order number", "tracking"]
+    assert tax.get("returns").keywords == []
+
+
+def test_blank_keyword_is_invalid():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["   "]
+    assert_invalid(data, "blank")
+
+
+def test_duplicate_keyword_in_one_category_is_invalid():
+    data = minimal()
+    data["categories"][0]["keywords"] = ["tracking", "Tracking"]
+    assert_invalid(data, "duplicate keyword", "tracking")
+
+
+def test_same_keyword_in_two_categories_is_invalid():
+    # It would always match both, so it could never decide anything.
+    data = minimal()
+    data["categories"][0]["keywords"] = ["refund"]
+    data["categories"][1]["keywords"] = ["REFUND"]
+    assert_invalid(data, "refund", "orders", "returns")
+
+
+def test_hvac_safety_category_has_no_keywords():
+    # Safety is decided by the rules in code (hard rule #1), never by keywords.
+    tax = load_taxonomy(HVAC_PATH)
+    assert tax.get(tax.safety_category).keywords == []

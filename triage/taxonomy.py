@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from triage.safety import KNOWN_RULE_SETS
 from triage.schemas import ClassifierOutput, Route, StrictModel, Urgency
@@ -52,6 +52,22 @@ class Category(StrictModel):
     risk: Risk
     route: Route
     examples: list[str] = Field(default_factory=list)
+    # Rules-only mode (F-20, D37): whole-word, case-insensitive phrases.
+    # Stored lowercased with single spaces.
+    keywords: list[str] = Field(default_factory=list)
+
+    @field_validator("keywords")
+    @classmethod
+    def _normalize_keywords(cls, keywords: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for kw in keywords:
+            clean = " ".join(kw.lower().split())
+            if not clean:
+                raise ValueError("a keyword cannot be blank")
+            if clean in normalized:
+                raise ValueError(f"duplicate keyword '{clean}'")
+            normalized.append(clean)
+        return normalized
 
     @model_validator(mode="after")
     def _unique_subtypes(self) -> Category:
@@ -127,6 +143,14 @@ class Taxonomy(StrictModel):
             if cat_id in seen:
                 raise ValueError(f"duplicate category id '{cat_id}'")
             seen.add(cat_id)
+
+        owner: dict[str, str] = {}
+        for cat in self.categories:
+            for kw in cat.keywords:
+                if kw in owner:
+                    # It would always match two categories, so it could never decide.
+                    raise ValueError(f"keyword '{kw}' is used by both '{owner[kw]}' and '{cat.id}'")
+                owner[kw] = cat.id
 
         if self.fallback.id in seen:
             raise ValueError(

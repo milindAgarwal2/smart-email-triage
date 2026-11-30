@@ -127,6 +127,12 @@ def test_floor_needs_system_down(tax):
     assert r.urgency == Urgency.NORMAL
 
 
+def test_floor_counts_an_unknown_subtype_as_maybe_down(tax):
+    # Rules-only mode has no subtype; the floor errs towards raising (D37).
+    r = apply_rules(out(subtype=None), tax, "We have no heat and a newborn at home.")
+    assert r.urgency == Urgency.HIGH
+
+
 def test_floor_needs_a_reason(tax):
     r = apply_rules(out(urgency="normal"), tax, "Furnace stopped, it's 60 degrees.")
     assert r.urgency == Urgency.NORMAL

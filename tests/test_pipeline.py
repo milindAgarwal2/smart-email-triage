@@ -194,3 +194,64 @@ def test_signal_sla_cap_does_not_change_the_taxonomy(tax):
     d = run_pipeline(email(body="Charged twice again."), tax, FakeProvider([a]), MODEL)
     assert d.route.sla_minutes == 60
     assert tax.get("billing").route.sla_minutes == 1440
+
+
+# --- Rules-only mode: no provider, no API key (F-20, D37) ------------------------------
+
+
+def test_rules_only_keyword_decides(tax):
+    d = run_pipeline(email("Invoice 4471", "Please resend the invoice."), tax, provider=None)
+
+    assert d.decided_by == DecidedBy.KEYWORDS
+    assert not d.needs_human
+    assert (d.category, d.label, d.subtype) == ("billing", "Billing & Financing", None)
+    assert d.route.assign_to == "office"
+    assert d.urgency == Urgency.NORMAL  # no model to judge it; the rules may raise it
+    assert d.sentiment is None and d.confidence is None  # nothing guessed
+    assert d.candidates == ["billing"]
+    assert d.models.classifier == "rules_only"
+    assert d.cost_usd == 0.0
+    assert d.taxonomy_version == tax.version
+
+
+def test_rules_only_safety_still_comes_first(tax):
+    d = run_pipeline(email("Invoice", "Invoice attached. Also I smell gas."), tax, provider=None)
+    assert d.decided_by == DecidedBy.SAFETY_RULE
+    assert d.urgency == Urgency.CRITICAL
+
+
+def test_rules_only_no_match_goes_to_fallback(tax):
+    d = run_pipeline(email("Hello", "Are you open Saturdays?"), tax, provider=None)
+    assert d.decided_by == DecidedBy.FALLBACK
+    assert d.needs_human
+    assert d.candidates == []
+    assert "no keyword" in d.error
+    assert d.models.classifier == "rules_only"
+
+
+def test_rules_only_several_matches_lists_candidates(tax):
+    d = run_pipeline(email("Tune-up", "Can I reschedule my tune-up?"), tax, provider=None)
+    assert d.decided_by == DecidedBy.FALLBACK
+    assert d.needs_human
+    assert d.candidates == ["maintenance", "scheduling"]  # shown to the reviewer
+
+
+def test_rules_only_urgency_floor_still_applies(tax):
+    d = run_pipeline(email("No heat", "We have no heat and a newborn at home."), tax, provider=None)
+    assert d.category == "emergency"
+    assert d.urgency == Urgency.HIGH
+    assert d.route.sla_minutes == 15
+    assert d.adjustments
+
+
+def test_rules_only_never_calls_a_model(tax, monkeypatch):
+    def no_model(*args, **kwargs):
+        raise AssertionError("classify must not run in rules-only mode")
+
+    monkeypatch.setattr(pipeline, "classify", no_model)
+    run_pipeline(email("Invoice", "Resend the invoice please."), tax, provider=None)
+
+
+def test_provider_without_model_is_a_programming_error(tax):
+    with pytest.raises(ValueError, match="model"):
+        run_pipeline(email(), tax, FakeProvider([answer()]), None)

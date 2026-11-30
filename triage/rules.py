@@ -125,7 +125,9 @@ def _is_system_down(out: ClassifierOutput, taxonomy: Taxonomy) -> bool:
     if floor is None or out.category not in floor.system_down:
         return False
     subtypes = floor.system_down[out.category]
-    return not subtypes or out.subtype in subtypes
+    # An unknown subtype (e.g. rules-only mode) counts as "maybe down": the
+    # floor only raises urgency, so erring this way is safe (D37).
+    return not subtypes or out.subtype is None or out.subtype in subtypes
 
 
 def apply_rules(out: ClassifierOutput, taxonomy: Taxonomy, text: str) -> RulesResult:

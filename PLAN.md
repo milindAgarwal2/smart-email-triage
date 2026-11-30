@@ -131,7 +131,7 @@ Every feature discussed during planning, with an ID, target milestone and status
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
 | F-19 | **Provider abstraction** | Claude (classifier = fast tier, judge = stronger tier); optional local model; model IDs in config | v0.2 | in progress (Anthropic provider done in v0.1; local model optional) |
-| F-20 | **Rules-only mode** | Runs with no API key (safety rules + keyword map → otherwise needs_human); tests never need a key | v0.2 | planned |
+| F-20 | **Rules-only mode** | Runs with no API key (safety rules + keyword map → otherwise needs_human); tests never need a key | v0.2 | done |
 | F-21 | **Cost and latency tracking** | Tokens → `cost_usd` and `latency_ms` per decision | v0.2 | planned |
 
 ### Evaluation
@@ -213,7 +213,7 @@ Every feature discussed during planning, with an ID, target milestone and status
 | Schemas | `triage/schemas.py` | Pydantic models: `EmailIn`, `ClassifierOutput`, `JudgeOutput`, `Decision`, `Feedback` |
 | Safety rules | `triage/safety.py` | Regex/keyword rule sets (e.g. `hvac_gas_co`), run first; cannot be disabled by config |
 | Sanitizer | `triage/sanitize.py` | Strip quoted reply chains/signatures, length cap, fence untrusted text, injection heuristics |
-| Providers | `triage/providers.py` | LLM abstraction: Anthropic Claude, local model (optional), `rules_only` fallback |
+| Providers | `triage/providers.py` | LLM abstraction: Anthropic Claude, local model (optional). Rules-only mode (no LLM) is `triage/keywords.py` (D37) |
 | Classifier | `triage/classifier.py` | Build prompt from taxonomy + examples; call provider; validate JSON |
 | Judge | `triage/judge.py` | Blind re-classification; critique on disagreement; verdict |
 | Retriever | `triage/retrieval.py` | Per-tenant vector store of labeled emails (Chroma + fastembed, reused from doc-intelligence-rag) [v0.4] |
@@ -389,7 +389,7 @@ Body is capped (e.g. 8,000 chars after stripping quoted replies and signatures).
 - `providers.py` exposes `complete_json(system, user, schema, model) -> dict`.
 - **Anthropic Claude** (primary): classifier = a fast/cheap model (e.g. Claude Haiku tier); judge = a stronger model (e.g. Claude Sonnet tier). Model IDs live in config/env, not code.
 - Optional local model (e.g. Qwen GGUF via llama-cpp, reusing the doc-intelligence-rag pattern) as an alternative classifier for comparison.
-- `rules_only` fallback (no API key): safety rules + simple keyword map → otherwise `needs_human`. Lets anyone clone and run tests without keys.
+- `rules_only` fallback (no API key): safety rules + simple keyword map → otherwise `needs_human`. Lets anyone clone and run tests without keys. *Built as `triage/keywords.py` + `run_pipeline(provider=None)`, not as a provider (D37).*
 - No sampling parameters (current Claude models reject `temperature`); answers are fixed by structured outputs, depth by `effort` (D33).
 - Record token usage → `cost_usd` per decision.
 
@@ -499,7 +499,7 @@ smart-email-triage/
 
 ### v0.2: Classifier + baseline eval
 **Tasks**
-- [ ] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests). *Anthropic + Fake done in v0.1 for the generator; `rules_only` still to do.*
+- [x] `triage/providers.py`: Anthropic + `rules_only` + `FakeProvider` (tests). *Anthropic + Fake done in v0.1 for the generator; `rules_only` done in v0.2 as `triage/keywords.py` (D37): on the 154 eval emails it decides 65 by keyword (46 right, 71%), safety rules 21, needs_human 68*
 - [ ] `triage/classifier.py`: prompt from taxonomy (descriptions + examples), fenced email, JSON validation, one retry, fallback
 - [ ] `triage/pipeline.py`: safety → classifier → decision (no judge yet)
 - [ ] **Signals (F-35)**: classifier also returns `signals` (ids from the taxonomy, e.g. `churn_risk`) with evidence; the decision adds each signal's `notify` and raises urgency to its `min_urgency` (never lowers it); category and route are unchanged. Eval: signal precision/recall on `gold_signals`.
@@ -707,6 +707,7 @@ How this log works:
 | D34 | 2026-11-29 | Post-classifier rules (`triage/rules.py`): (a) the safety category is always `critical`, and `critical` on any other category is capped at `high`; (b) which labels mean "system down" for the urgency floor is set in the taxonomy (`urgency_floor.system_down`), while the vulnerable-occupant and extreme-temperature word lists (cold <= 32 F, hot >= 95 F) live in code; (c) `critical` is rejected as a floor or signal `min_urgency` at load time. The classifier's own output is kept unchanged so the eval can compare model vs final urgency | Hard rule #2 (no label ids in code) and D27 (critical = safety only); applied to the gold labels the rules change 0 of 184 urgencies | active | F-11, F-35 | `triage/rules.py`, `taxonomies/hvac.yaml` |
 | D35 | 2026-11-29 | Pipeline (`run_pipeline`) always returns a Decision: a safety hit decides with no model call (first hit is recorded; subtype = rule name when it is a safety subtype); a classifier give-up or any unexpected exception gives the taxonomy fallback with the reason in `error` and urgency `normal` (the reviewer sets the real one). The route is copied from the category; signals only add notify targets. Rules see the same cleaned text as the model; safety sees the raw text. `cost_usd` is None when a model's price is unknown | Hard rules #1, #3, #4; an unknown price must not be reported as $0 | active | F-09, F-10, F-21 | `triage/pipeline.py`, `triage/schemas.py` |
 | D36 | 2026-11-29 | A signal may set `max_sla_minutes`: it caps the category route's SLA (never lengthens it; the team stays the category's), recorded in `adjustments`. `churn_risk` caps at 60 min. Chosen over a full urgency -> SLA table | In the dataset all 7 high-urgency emails behind an SLA > 60 min are churn_risk (e.g. billing "Charged twice AGAIN" waited up to a day); the floor needs no SLA change (emergency is already 15 min). A model-only `high` with no signal keeps its category SLA; revisit if the v0.2 eval shows such cases | active | F-35, F-10 | `triage/rules.py`, `taxonomies/hvac.yaml` |
+| D37 | 2026-11-29 | Rules-only mode (F-20) is `triage/keywords.py`, chosen by `run_pipeline(provider=None)`, not a Provider class. Keywords are an optional per-category list in the taxonomy (whole words, any case, normalized at load; the same keyword in two categories is rejected). Exactly one matching category decides (`decided_by=keywords`, urgency starts `normal`, no sentiment/confidence, model `rules_only`); none or several -> `needs_human` with the matches as candidates. The urgency floor now counts a missing subtype as "maybe system down" | A provider only sees the prompt and would have to parse the email back out of it. Category `risk` is business risk (install_quote is high), so it cannot set urgency. The floor change only raises urgency (false positives are fine); without it "no heat + newborn" stayed `normal` in rules-only. Keywords were drafted from the seed split only | active | F-20, F-11 | `triage/keywords.py`, `triage/pipeline.py`, `triage/rules.py`, `taxonomies/hvac.yaml` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.

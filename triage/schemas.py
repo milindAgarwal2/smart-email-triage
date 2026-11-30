@@ -56,6 +56,7 @@ class DecidedBy(StrEnum):
     SAFETY_RULE = "safety_rule"
     CLASSIFIER = "classifier"
     CLASSIFIER_JUDGE = "classifier+judge"
+    KEYWORDS = "keywords"  # rules-only mode, no LLM (F-20, D37)
     FALLBACK = "fallback"
 
 
