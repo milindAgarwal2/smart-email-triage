@@ -262,3 +262,13 @@ def test_save_failure_warns_but_still_succeeds(capsys, tmp_path):
     assert code == 0
     assert decision["category"] == "billing"
     assert "not saved" in err
+
+
+# --- cli.py eval passes everything to eval/run_eval.py -----------------------------------
+
+
+def test_eval_subcommand_passes_options_through(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cli, "eval_main", lambda argv: seen.setdefault("argv", argv) and 0)
+    assert cli.main(["eval", "--rules-only", "--limit", "3"]) == 0
+    assert seen["argv"] == ["--rules-only", "--limit", "3"]
