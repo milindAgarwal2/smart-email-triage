@@ -158,6 +158,7 @@ class JudgeOutput(StrictModel):
     """The judge LLM's verdict (PLAN.md §4.4)."""
 
     judge_category: str = Field(min_length=1)
+    judge_urgency: Urgency | None = None  # the judge's urgency (D45)
     verdict: Verdict
     error_type: ErrorType = ErrorType.NONE
     evidence: str = Field(default="", max_length=MAX_FREE_TEXT_CHARS)
