@@ -33,18 +33,18 @@ class Urgency(StrEnum):
 
 # The one urgency definition for every prompt that assigns urgency: the classifier
 # (and so the judge's blind step) and the synthetic-data generator that writes the gold
-# labels. Two separate wordings drifted apart before (PLAN.md Q5, D50). Shared by every
+# labels. Two separate wordings drifted apart before (PLAN.md Q5, D50, D51). Shared by every
 # tenant, so it names no category ids (hard rule #2). Kept on one line.
 URGENCY_GUIDE = (
     "critical = danger to people only; "
-    "high = system down, vulnerable occupants (infant, elderly, medical, pets) in extreme "
-    "heat or cold, or commercial refrigeration; "
+    "high = system down, an active water leak, vulnerable occupants (infant, elderly, "
+    "medical, pets) in extreme heat or cold, or commercial refrigeration; "
     "normal = the default: the customer wants something done or answered, now or on a later "
     "date (book, change or cancel a visit, get a quote, fix a problem, a question about their "
     "own account, plan, order or bill), or a complaint or problem report that needs a reply; "
     "low = nothing for us to act on: praise or thanks, vendors, job seekers, general questions "
-    "not about their own equipment or account, or ideas with no timeframe "
-    '("sometime next year"). '
+    "that only ask for information (even about their own equipment, when nothing is wrong "
+    'and no visit is wanted), or ideas with no timeframe ("sometime next year"). '
     "When unsure between normal and low, choose normal."
 )
 

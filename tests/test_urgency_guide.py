@@ -76,6 +76,21 @@ def test_low_is_only_for_nothing_to_act_on():
     assert "planning" not in low  # a planned visit or quote is still a request
 
 
+def test_information_only_questions_are_low_even_about_own_equipment():
+    # Label review (D51): "what are these pipes outside?" and "is the old duct tape a
+    # problem?" ask nothing of us beyond information, so they stay low.
+    low = clause("low")
+    assert "only ask for information" in low
+    assert "even about their own equipment" in low
+    assert "no visit" in low
+    # Account, plan, order and bill questions stay normal.
+    assert "own account, plan, order or bill" in clause("normal")
+
+
+def test_an_active_water_leak_is_high():
+    assert "an active water leak" in clause("high")
+
+
 def test_unsure_between_normal_and_low_means_normal():
     assert URGENCY_GUIDE.endswith("When unsure between normal and low, choose normal.")
 
