@@ -522,6 +522,11 @@ smart-email-triage/
   - **error catch rate** = P(judge disagrees | classifier wrong)
   - needs_human rate, extra cost
   - classifier confidence calibration (reliability table by confidence bucket) → tune `judge_below_confidence`
+- [ ] **Urgency labels (Q5 → D50)**: the generator and the classifier used different definitions of `low` vs `normal`
+  - [x] one shared definition, `URGENCY_GUIDE`, in both prompts *(D50)*
+  - [ ] review all 184 urgency labels against it (review file; the user approves each change)
+  - [ ] ~30 fresh generated emails as the honest check
+  - [ ] rerun the eval; outcome in a new decision row
 - Judge experiments and the extraction score moved to the **v0.3 follow-up** below *(D49)*
 
 **Done when:** the calibration report is in `eval/results/summary.md`, the threshold is chosen from data, and §4.13 targets are measured.
