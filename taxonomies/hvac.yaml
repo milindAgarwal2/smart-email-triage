@@ -12,7 +12,7 @@ safety_rule_sets: [hvac_gas_co]
 safety_category: safety_hazard
 
 thresholds:
-  judge_below_confidence: 0.75   # judge runs if classifier confidence < this
+  judge_below_confidence: 0.8    # judge runs if classifier confidence < this (D48)
   retrieval_k: 8                 # v0.4
   novelty_min_similarity: 0.55   # v0.4: below this, the email is "novel" -> judge
 

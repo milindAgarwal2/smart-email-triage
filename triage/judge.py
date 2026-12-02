@@ -9,12 +9,15 @@ Two steps:
    own prompt and schema, without seeing the classifier's answer.
 2. The code rules (urgency floor, critical only for safety, signals) run on
    both answers. Same category and same final urgency -> `agree`, done.
-   Otherwise one critique call: the judge sees both answers and must say
-   whether the classifier's answer is right (agree / disagree / unsure),
-   quoting the email.
+   Otherwise one critique call: the judge sees both answers and says whether
+   the classifier's answer is right (agree / disagree / unsure), quoting the
+   email. The critique explains; it cannot clear the email: a critique
+   `agree` becomes `unsure`, so a different blind answer always means
+   needs_human (D48; calibration showed a critique overruling a right blind
+   answer).
 
 Safety (hard rule #1): if the judge's blind answer is the safety category and
-the classifier's is not, the verdict is never `agree`.
+the classifier's is not, the answers differ, so the verdict is never `agree`.
 
 Failures (hard rule #4): any provider error or bad answer, in either step,
 gives verdict None, which means needs_human. This function never raises for
@@ -287,7 +290,7 @@ def judge(
             if taxonomy.get(output.judge_category) is None:
                 error = f"unknown label: judge_category '{output.judge_category}'"
             else:
-                verdict = _final_verdict(output, classified, own, taxonomy)
+                verdict = _final_verdict(output)
                 return result(
                     verdict,
                     output,
@@ -304,20 +307,12 @@ def judge(
     return result(None, None, f"judge critique: {error}", blind_urgency=own_urgency, critiqued=True)
 
 
-def _final_verdict(
-    output: JudgeOutput,
-    classified: ClassifierOutput,
-    own: ClassifierOutput,
-    taxonomy: Taxonomy,
-) -> Verdict:
-    """The critique's verdict, made safe: some answers are never trusted as `agree`."""
-    if output.verdict != Verdict.AGREE:
-        return output.verdict
-    # "Agree" while naming another category contradicts itself.
-    if output.judge_category != classified.category:
-        return Verdict.UNSURE
-    # The judge saw a possible danger on its own: a person must look (hard rule #1).
-    safety = taxonomy.safety_category
-    if safety and own.category == safety and classified.category != safety:
-        return Verdict.UNSURE
-    return Verdict.AGREE
+def _final_verdict(output: JudgeOutput) -> Verdict:
+    """The critique runs only when the blind answer differed, and a different blind answer
+    always goes to a person (D48): the critique explains the disagreement but can never
+    clear it. Its own verdict stays in `output` for the reviewer and for calibration.
+
+    This also covers the older special cases (an `agree` naming another category, or one
+    overruling a blind safety answer, hard rule #1): they become `unsure` too.
+    """
+    return Verdict.UNSURE if output.verdict == Verdict.AGREE else output.verdict

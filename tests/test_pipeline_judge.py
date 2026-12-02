@@ -81,8 +81,17 @@ def test_triggers(tax):
     assert judge_triggers(out(answer(category="emergency", subtype="no_heat")), tax) == [
         "high-risk category emergency"
     ]
-    assert judge_triggers(out(answer(confidence=0.5)), tax) == ["confidence 0.50 < 0.75"]
+    assert judge_triggers(out(answer(confidence=0.5)), tax) == ["confidence 0.50 < 0.80"]
     assert judge_triggers(out(answer(injection_suspected=True)), tax) == ["injection suspected"]
+
+
+def test_hvac_threshold_catches_round_number_confidence(tax):
+    # Models give round numbers; 0.75 was not < 0.75, so a real category error slipped
+    # past (calibration case hvac-h025). HVAC judges below 0.8 (D48).
+    out = ClassifierOutput.model_validate
+    assert tax.thresholds.judge_below_confidence == 0.8
+    assert judge_triggers(out(answer(confidence=0.75)), tax) == ["confidence 0.75 < 0.80"]
+    assert judge_triggers(out(answer(confidence=0.8)), tax) == []
 
 
 def test_no_judge_model_means_no_judge(tax):
@@ -118,7 +127,7 @@ def test_agree_keeps_the_classifier_answer(tax):
     assert not d.needs_human and d.error is None
     assert d.category == "repair" and d.route.assign_to == "dispatch"
     assert d.judge.ran and d.judge.verdict == Verdict.AGREE
-    assert d.judge.triggers == ["confidence 0.50 < 0.75"]
+    assert d.judge.triggers == ["confidence 0.50 < 0.80"]
     assert d.models.classifier == MODEL and d.models.judge == JUDGE
     assert d.cost_usd == 0.0  # FakeProvider costs 0; both calls were added
 

@@ -104,7 +104,7 @@ def test_category_difference_goes_to_critique(tax):
     fake = FakeProvider([answer(category="repair", subtype=None, urgency="normal"), critique()])
     r = judge(email(), tax, classified(), fake, JUDGE)
     assert r.critiqued and r.calls == 2
-    assert r.verdict == Verdict.AGREE
+    assert r.verdict == Verdict.UNSURE  # the blind answer differed: never agree (D48)
     assert r.blind is not None and r.blind.category == "repair"
     assert r.candidates == ["emergency", "repair"]  # the reviewer would see both
 
@@ -129,21 +129,35 @@ def test_urgencies_equal_after_the_rules_count_as_agreement(tax):
 
 
 @pytest.mark.parametrize(
-    ("verdict", "needs_human"),
-    [("agree", False), ("disagree", True), ("unsure", True)],
+    ("critique_says", "verdict"),
+    [("agree", "unsure"), ("disagree", "disagree"), ("unsure", "unsure")],
 )
-def test_critique_verdict_maps_to_needs_human(tax, verdict, needs_human):
-    judged = "repair" if verdict == "disagree" else "emergency"
+def test_a_critique_always_ends_in_needs_human(tax, critique_says, verdict):
+    # The critique only runs when the blind answer differed, and a different blind
+    # answer always goes to a person; the critique explains, it cannot clear (D48).
+    judged = "repair" if critique_says == "disagree" else "emergency"
     fake = FakeProvider(
         [
             answer(category="repair", subtype=None),
-            critique(verdict=verdict, judge_category=judged, error_type="wrong_category"),
+            critique(verdict=critique_says, judge_category=judged, error_type="wrong_category"),
         ]
     )
     r = judge(email(), tax, classified(), fake, JUDGE)
     assert r.verdict == Verdict(verdict)
-    assert r.needs_human is needs_human
+    assert r.needs_human
     assert r.error is None
+
+
+def test_critique_cannot_overrule_a_right_blind_answer(tax):
+    # Calibration case hvac-h013: the blind urgency was right, the critique then agreed
+    # with the classifier's wrong urgency. Now it is unsure; the critique is kept for
+    # the reviewer (its own verdict stays "agree" in the output).
+    fake = FakeProvider([answer(urgency="normal"), critique(verdict="agree")])
+    r = judge(email(), tax, classified(urgency="high"), fake, JUDGE)
+    assert r.verdict == Verdict.UNSURE and r.needs_human
+    assert r.output is not None and r.output.verdict == Verdict.AGREE
+    assert r.output.explanation == "The heating is down."
+    assert r.blind_urgency == Urgency.NORMAL
 
 
 def test_disagree_keeps_error_type_and_judge_label(tax):
@@ -239,7 +253,8 @@ def test_critique_invalid_answer_is_retried_once(tax):
         [answer(category="repair", subtype=None), critique(verdict="maybe"), critique()]
     )
     r = judge(email(), tax, classified(), fake, JUDGE)
-    assert r.verdict == Verdict.AGREE and r.calls == 3
+    assert r.verdict == Verdict.UNSURE and r.calls == 3  # a critique never clears (D48)
+    assert r.output is not None and r.output.verdict == Verdict.AGREE  # the valid retry
     assert "rejected" in fake.calls[2].user
 
 
