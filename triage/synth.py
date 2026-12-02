@@ -33,7 +33,7 @@ from triage.dataset import (
     label_problems,
 )
 from triage.providers import Provider, ProviderError, Usage, cost_usd
-from triage.schemas import Urgency
+from triage.schemas import URGENCY_GUIDE, Urgency
 from triage.taxonomy import Taxonomy
 
 BATCH_SIZE = 5
@@ -206,9 +206,8 @@ category's subtypes, or null):
 Signals (gold_signals: cross-cutting flags that can apply to any category; usually empty):
 {signals}
 
-Urgency: critical = safety only; high = system down, vulnerable occupants in extreme \
-weather, commercial refrigeration, or a signal with a minimum urgency; normal = default; \
-low = informational, praise, future planning.
+Urgency (gold_urgency): {URGENCY_GUIDE} A signal with a minimum urgency raises \
+gold_urgency to at least that level.
 {safety}
 Edge-case tags (list every tag that applies to the email):
 {tags}

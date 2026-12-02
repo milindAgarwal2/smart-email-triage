@@ -236,6 +236,6 @@ def test_urgency_guidance_makes_normal_the_default(tax):
     prompt = system_prompt(tax)
     guidance = next(line for line in prompt.splitlines() if line.startswith("- urgency:"))
     assert "When unsure between normal and low, choose normal." in guidance
-    assert "book a visit" in guidance
+    assert "cancel a visit" in guidance  # wording from URGENCY_GUIDE (D50)
     # The instructions are shared by every tenant: no domain words (hard rule #2).
     assert "tune-up" not in guidance
