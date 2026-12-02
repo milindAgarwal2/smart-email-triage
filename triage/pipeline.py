@@ -18,7 +18,14 @@ Rules-only mode (`provider=None`, no API key; F-20, D37): step 2 uses the
 taxonomy's keywords instead of a model. Exactly one category matching decides
 (urgency starts at `normal`, then step 3 runs as usual); otherwise fallback.
 
-The judge is not run yet (v0.3); `judge.ran` is always False here.
+Judge (v0.3, F-07, F-08, D46): with `judge_model` set, step 3 is followed by
+a second opinion on classifier answers that trigger it (high-risk category,
+confidence below the taxonomy threshold, or suspected injection). `agree`
+keeps the answer (`decided_by = classifier+judge`). Disagree, unsure or a
+judge failure sets `needs_human` with both labels as candidates and, while a
+person looks, the most urgent candidate's route (shortest SLA; a tie keeps the
+classifier's), so a real emergency is never delayed by the review.
+Safety-rule and keyword decisions are never judged.
 """
 
 from __future__ import annotations
@@ -26,11 +33,13 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 
 from triage.classifier import classify
+from triage.judge import JudgeResult, judge
 from triage.keywords import RULES_ONLY_MODEL, keyword_classify
 from triage.providers import Provider
-from triage.rules import apply_rules
+from triage.rules import RANK, RulesResult, apply_rules
 from triage.safety import SafetyHit, check_email
 from triage.sanitize import sanitize
 from triage.schemas import (
@@ -38,12 +47,13 @@ from triage.schemas import (
     DecidedBy,
     Decision,
     EmailIn,
+    JudgeSummary,
     ModelsUsed,
     Route,
     Sentiment,
     Urgency,
 )
-from triage.taxonomy import Taxonomy
+from triage.taxonomy import Risk, Taxonomy
 
 log = logging.getLogger(__name__)
 
@@ -128,6 +138,74 @@ def _keyword_output(category: str) -> ClassifierOutput:
     )
 
 
+def judge_triggers(out: ClassifierOutput, taxonomy: Taxonomy) -> list[str]:
+    """Why this classifier answer should be judged (empty: no judge). PLAN.md §4.4."""
+    triggers: list[str] = []
+    category = taxonomy.get(out.category)
+    if category is not None and category.risk == Risk.HIGH:
+        triggers.append(f"high-risk category {out.category}")
+    threshold = taxonomy.thresholds.judge_below_confidence
+    if out.confidence < threshold:
+        triggers.append(f"confidence {out.confidence:.2f} < {threshold:.2f}")
+    if out.injection_suspected:
+        triggers.append("injection suspected")
+    return triggers  # novelty joins in v0.4
+
+
+@dataclass(frozen=True)
+class _Pick:
+    """What the decision uses after the judge: one candidate's label and route."""
+
+    category: str
+    subtype: str | None
+    urgency: Urgency
+    route: Route
+
+
+def _route_with_rules(category_route: Route, rules: RulesResult) -> Route:
+    route = category_route.model_copy(deep=True)
+    route.sla_minutes = min(route.sla_minutes, rules.sla_minutes)
+    for target in rules.notify:
+        if target not in route.notify:
+            route.notify.append(target)
+    return route
+
+
+def _most_urgent(
+    out: ClassifierOutput, rules: RulesResult, verdict: JudgeResult, taxonomy: Taxonomy
+) -> _Pick:
+    """The candidate with the shortest SLA (a tie keeps the classifier's answer) and the
+    higher urgency of the two answers, even when the category stays the same (D46)."""
+    own = taxonomy.get(out.category)
+    assert own is not None
+    # 1. Route: the classifier's signals still apply to any candidate (extra notify, SLA cap).
+    best_id, route = out.category, _route_with_rules(own.route, rules)
+    for other_id in verdict.candidates[1:]:
+        other = taxonomy.get(other_id)
+        if other is not None and other.route.sla_minutes < route.sla_minutes:
+            best_id, route = other_id, _route_with_rules(other.route, rules)
+
+    # 2. Urgency: the highest any answer gave, so a doubted email is never downgraded.
+    judge_said = verdict.output.judge_urgency if verdict.output else None
+    urgency = max(
+        [u for u in (rules.urgency, judge_said, verdict.blind_urgency) if u is not None],
+        key=RANK.__getitem__,
+    )
+    if best_id == taxonomy.safety_category:
+        urgency = Urgency.CRITICAL
+    elif urgency == Urgency.CRITICAL:
+        urgency = Urgency.HIGH  # critical is reserved for safety (D27)
+
+    # 3. Subtype: from whichever answer named the chosen category.
+    if best_id == out.category:
+        subtype = out.subtype
+    elif verdict.blind is not None and verdict.blind.category == best_id:
+        subtype = verdict.blind.subtype
+    else:
+        subtype = None
+    return _Pick(best_id, subtype, urgency, route)
+
+
 def run_pipeline(
     email: EmailIn,
     taxonomy: Taxonomy,
@@ -135,10 +213,12 @@ def run_pipeline(
     model: str | None = None,
     *,
     few_shot: bool = False,
+    judge_model: str | None = None,
 ) -> Decision:
     """Triage one email. Never raises for a bad answer or an internal error.
 
     `provider=None` is rules-only mode: keywords instead of a model (F-20).
+    `judge_model` turns the judge on (same provider; None = no judge).
     """
     if email.tenant_id != taxonomy.tenant_id:
         # The caller picked the wrong taxonomy: a bug, never silently "fixed" (hard rule #5).
@@ -148,6 +228,8 @@ def run_pipeline(
         )
     if provider is not None and not model:
         raise ValueError("a model id is required when a provider is given")
+    if judge_model and provider is None:
+        raise ValueError("the judge needs a provider; rules-only mode has no judge")
 
     start = time.perf_counter()
     try:
@@ -198,36 +280,73 @@ def run_pipeline(
         clean = sanitize(email)
         rules = apply_rules(out, taxonomy, f"{clean.subject}\n{clean.body}")
 
+        # 4. Judge (only on classifier answers that trigger it).
+        summary = JudgeSummary()
+        verdict: JudgeResult | None = None
+        judge_used: str | None = None
+        triggers = judge_triggers(out, taxonomy) if from_model and judge_model else []
+        if triggers:
+            assert provider is not None and judge_model is not None
+            verdict = judge(email, taxonomy, out, provider, judge_model)
+            judge_used = verdict.model
+            cost = None if cost is None or verdict.cost_usd is None else cost + verdict.cost_usd
+            o = verdict.output
+            summary = JudgeSummary(
+                ran=True,
+                verdict=verdict.verdict,
+                triggers=triggers,
+                judge_category=o.judge_category if o else None,
+                judge_urgency=o.judge_urgency if o else None,
+                error_type=o.error_type if o else None,
+                critiqued=verdict.critiqued,
+                evidence_found=verdict.evidence_found,
+            )
+            decided_by = DecidedBy.CLASSIFIER_JUDGE
+
         category = taxonomy.get(out.category)
         assert category is not None  # checked by the classifier / from the taxonomy
-        route: Route = category.route.model_copy(deep=True)
-        route.sla_minutes = rules.sla_minutes
-        for target in rules.notify:
-            if target not in route.notify:
-                route.notify.append(target)
+        needs_human = verdict is not None and verdict.needs_human
+        if verdict is not None and needs_human:
+            pick = _most_urgent(out, rules, verdict, taxonomy)
+            candidates = [*verdict.candidates]
+            error = verdict.error or f"judge verdict: {verdict.verdict}"
+        else:
+            pick = _Pick(
+                out.category, out.subtype, rules.urgency, _route_with_rules(category.route, rules)
+            )
+            candidates = [category.id]
+            error = None
+        for extra in out.secondary_categories:
+            if extra not in candidates:
+                candidates.append(extra)
+        chosen = taxonomy.get(pick.category)
+        assert chosen is not None
 
         return Decision(
             decision_id=_new_id(),
             tenant_id=taxonomy.tenant_id,
             message_id=email.message_id,
             taxonomy_version=taxonomy.version,
-            category=category.id,
-            label=category.label,
-            subtype=out.subtype,
+            category=chosen.id,
+            label=chosen.label,
+            subtype=pick.subtype,
             secondary_categories=list(out.secondary_categories),
-            urgency=rules.urgency,
+            urgency=pick.urgency,
             # Rules-only guesses neither; None means "no model said so".
             sentiment=out.sentiment if from_model else None,
             confidence=out.confidence if from_model else None,
-            candidates=[category.id, *out.secondary_categories],
+            needs_human=needs_human,
+            candidates=candidates,
             decided_by=decided_by,
-            route=route,
+            route=pick.route,
             extracted=out.extracted,
             signals=list(out.signals),
             adjustments=list(rules.adjustments),
             # From the model, or from the sanitizer's detector (rules-only).
             injection_suspected=out.injection_suspected or clean.injection_suspected,
-            models=ModelsUsed(classifier=used_model),
+            error=error,
+            judge=summary,
+            models=ModelsUsed(classifier=used_model, judge=judge_used),
             latency_ms=_elapsed_ms(start),
             cost_usd=cost,
         )

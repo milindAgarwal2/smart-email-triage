@@ -178,7 +178,13 @@ class Route(StrictModel):
 
 class JudgeSummary(StrictModel):
     ran: bool = False
-    verdict: Verdict | None = None
+    verdict: Verdict | None = None  # None when it ran but failed (then needs_human)
+    triggers: list[str] = Field(default_factory=list)  # why it ran (D46)
+    judge_category: str | None = None
+    judge_urgency: Urgency | None = None
+    error_type: ErrorType | None = None
+    critiqued: bool = False
+    evidence_found: bool | None = None
 
 
 class ModelsUsed(StrictModel):

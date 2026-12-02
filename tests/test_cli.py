@@ -21,6 +21,7 @@ def isolated_env(monkeypatch, tmp_path):
     # Never read the real .env key or write the real data/triage.db.
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("CLASSIFIER_MODEL", raising=False)
+    monkeypatch.delenv("JUDGE_MODEL", raising=False)
     monkeypatch.setenv("TAXONOMY_DIR", str(ROOT / "taxonomies"))
     monkeypatch.setenv("TRIAGE_DB", str(tmp_path / "triage.db"))
 
@@ -226,6 +227,31 @@ def test_few_shot_reaches_the_classifier(capsys, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "make_provider", lambda: (fake, "test-model"))
     run(capsys, "classify", str(write_json(tmp_path)), "--few-shot")
     assert "Example:" in fake.calls[0].system
+
+
+def test_judge_flag_runs_the_judge_on_a_low_confidence_answer(capsys, tmp_path, monkeypatch):
+    fake = FakeProvider([answer(confidence=0.5), answer()])
+    monkeypatch.setattr(cli, "make_provider", lambda: (fake, "test-model"))
+    monkeypatch.setenv("JUDGE_MODEL", "test-judge")
+    code, decision, err = run(capsys, "classify", str(write_json(tmp_path)), "--judge")
+    assert code == 0
+    assert decision["decided_by"] == "classifier+judge"
+    assert decision["judge"]["verdict"] == "agree"
+    assert [c.model for c in fake.calls] == ["test-model", "test-judge"]
+    assert "judge: agree" in err
+
+
+def test_judge_without_judge_model_is_an_error(capsys, tmp_path, monkeypatch):
+    fake = FakeProvider([answer()])
+    monkeypatch.setattr(cli, "make_provider", lambda: (fake, "test-model"))
+    code, _, err = run(capsys, "classify", str(write_json(tmp_path)), "--judge")
+    assert code == 2 and "JUDGE_MODEL" in err
+    assert fake.calls == []  # nothing spent before the setup error
+
+
+def test_judge_with_rules_only_is_an_error(capsys, tmp_path):
+    code, _, err = run(capsys, "classify", str(write_json(tmp_path)), "--rules-only", "--judge")
+    assert code == 2 and "--rules-only" in err
 
 
 # --- Saving -------------------------------------------------------------------------
