@@ -31,6 +31,24 @@ class Urgency(StrEnum):
     LOW = "low"
 
 
+# The one urgency definition for every prompt that assigns urgency: the classifier
+# (and so the judge's blind step) and the synthetic-data generator that writes the gold
+# labels. Two separate wordings drifted apart before (PLAN.md Q5, D50, D51). Shared by every
+# tenant, so it names no category ids (hard rule #2). Kept on one line.
+URGENCY_GUIDE = (
+    "critical = danger to people only; "
+    "high = system down, an active water leak, vulnerable occupants (infant, elderly, "
+    "medical, pets) in extreme heat or cold, or commercial refrigeration; "
+    "normal = the default: the customer wants something done or answered, now or on a later "
+    "date (book, change or cancel a visit, get a quote, fix a problem, a question about their "
+    "own account, plan, order or bill), or a complaint or problem report that needs a reply; "
+    "low = nothing for us to act on: praise or thanks, vendors, job seekers, general questions "
+    "that only ask for information (even about their own equipment, when nothing is wrong "
+    'and no visit is wanted), or ideas with no timeframe ("sometime next year"). '
+    "When unsure between normal and low, choose normal."
+)
+
+
 class Sentiment(StrEnum):
     POSITIVE = "positive"
     NEUTRAL = "neutral"
@@ -158,6 +176,7 @@ class JudgeOutput(StrictModel):
     """The judge LLM's verdict (PLAN.md §4.4)."""
 
     judge_category: str = Field(min_length=1)
+    judge_urgency: Urgency | None = None  # the judge's urgency (D45)
     verdict: Verdict
     error_type: ErrorType = ErrorType.NONE
     evidence: str = Field(default="", max_length=MAX_FREE_TEXT_CHARS)
@@ -177,7 +196,13 @@ class Route(StrictModel):
 
 class JudgeSummary(StrictModel):
     ran: bool = False
-    verdict: Verdict | None = None
+    verdict: Verdict | None = None  # None when it ran but failed (then needs_human)
+    triggers: list[str] = Field(default_factory=list)  # why it ran (D46)
+    judge_category: str | None = None
+    judge_urgency: Urgency | None = None
+    error_type: ErrorType | None = None
+    critiqued: bool = False
+    evidence_found: bool | None = None
 
 
 class ModelsUsed(StrictModel):

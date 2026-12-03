@@ -27,7 +27,14 @@ from pydantic import ValidationError
 
 from triage.providers import Provider, ProviderError
 from triage.sanitize import BEGIN_MARKER, END_MARKER, SanitizedEmail, sanitize
-from triage.schemas import ClassifierOutput, EmailIn, ExtractedFields, Sentiment, Urgency
+from triage.schemas import (
+    URGENCY_GUIDE,
+    ClassifierOutput,
+    EmailIn,
+    ExtractedFields,
+    Sentiment,
+    Urgency,
+)
 from triage.taxonomy import Taxonomy, UnknownLabelError
 
 MAX_ATTEMPTS = 2  # first try + one retry (PLAN.md §4.3)
@@ -140,12 +147,7 @@ subtypes, or null):
 How to answer:
 - category: the customer's main need. secondary_categories: other needs in the same \
 email (usually empty).
-- urgency: critical = danger to people only; high = system down, vulnerable occupants \
-(infant, elderly, medical, pets) in extreme heat or cold, or commercial refrigeration; \
-normal = the default: the customer wants something done (book a visit, get a quote, fix \
-a problem, answer a question about their account, order or bill); low = nothing for us \
-to act on soon: praise, vendors, job seekers, general questions, or plans with no \
-timeframe ("sometime next year"). When unsure between normal and low, choose normal.
+- urgency: {URGENCY_GUIDE}
 {safety}- confidence: 0.0 to 1.0. Give a low value when the email is ambiguous; do not \
 guess with high confidence.
 - reason: one short sentence. evidence: a short exact quote from the email.

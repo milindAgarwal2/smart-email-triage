@@ -15,6 +15,7 @@ data/*.db
 data/*/candidates.jsonl
 eval/results/*
 !eval/results/summary.md
+!eval/results/calibration.md
 
 # Windows/WSL copy artifacts
 *:Zone.Identifier

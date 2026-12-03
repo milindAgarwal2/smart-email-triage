@@ -1,4 +1,4 @@
-.PHONY: install test lint format decisions check-data gen-plan gen-data eval eval-rules eval-dry
+.PHONY: install test lint format decisions check-data gen-plan gen-data eval eval-rules eval-dry calibrate calibrate-dry
 
 install:
 	pip install -e ".[dev]"
@@ -34,3 +34,9 @@ eval-dry:
 
 eval:
 	python eval/run_eval.py
+
+calibrate-dry:
+	python eval/calibrate_judge.py --dry-run
+
+calibrate:
+	python eval/calibrate_judge.py

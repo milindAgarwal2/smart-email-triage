@@ -64,6 +64,14 @@ INDOORS = r"(?:inside|indoors|garage|basement|bedrooms?|living\W+room|in\W+the\W
 CO_DEVICE = (
     r"(?:alarms?|detectors?|monitors?|sensors?|beep\w*|chirp\w*|poison\w*|levels?|readings?)"
 )
+# Combustion venting (found by the fresh batch, hvac-s168): a flue or vent pipe that
+# came apart lets exhaust, and so CO, into the house. Plain room vents are not in
+# this list, so "the vent cover is loose" does not fire.
+VENT_PIPE = r"(?:flue\w*|exhaust\w*|chimney|b\W?vent|vent\W+(?:pipe|connector|stack|hood)s?)"
+CAME_APART = (
+    r"(?:separat(?:ed|ing|ion)|disconnect\w*|detach\w*|came\W+(?:loose|apart|off|out)|"
+    r"fell\W+(?:off|out)|knocked\W+(?:loose|off|out)|loose|pulled\W+(?:apart|out))"
+)
 
 
 def _rx(pattern: str) -> re.Pattern[str]:
@@ -119,8 +127,14 @@ HVAC_GAS_CO: tuple[Rule, ...] = (
             _rx(r"mono?xide\b"),
             _rx(r"co2?" + NEAR + CO_DEVICE + r"\b"),  # CO alarm, CO levels
             _rx(CO_DEVICE + NEAR + r"co2?\b"),  # detector says CO
+            # Technical reports (contractors, techs): a CO reading or exhaust coming back.
+            _rx(r"(?:\d+\W*)?ppm\b"),  # "70 ppm", "70ppm CO"
+            _rx(r"spillage\b"),  # exhaust spilling at a draft hood
+            _rx(r"spill\w*" + NEAR + r"(?:draft|draught|hood|flue)\w*"),
+            _rx(r"back\W?draft\w*"),  # backdraft, back-drafting
         ),
         combos=(
+            (VENT_PIPE, CAME_APART, 6),  # "vent connector ... has separated"
             (CO_SYMPTOM, APPLIANCE, 8),  # "headaches when the furnace runs"
             (FUEL_HEAT_SOURCE, TO_KEEP_WARM, 8),  # "using the oven to heat the house"
             (FUEL_HEAT_SOURCE, INDOORS, 8),  # "generator in the garage", "grill indoors"

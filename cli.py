@@ -9,6 +9,7 @@
 Options for classify:
     --rules-only     no API key, $0: safety rules + keywords (F-20)
     --few-shot       add the taxonomy's examples to the prompt
+    --judge          second opinion from JUDGE_MODEL on risky / unsure emails (F-07)
     --tenant ID      tenant for .eml files; fills a missing tenant_id in JSON
                      (never overrides one that is there)
     --db PATH        decision log (default: $TRIAGE_DB or data/triage.db)
@@ -41,7 +42,13 @@ from pydantic import ValidationError
 from triage.evaluation import eval_main
 from triage.generation import gen_main
 from triage.pipeline import run_pipeline
-from triage.providers import Provider, ProviderError, classifier_from_env, load_env
+from triage.providers import (
+    Provider,
+    ProviderError,
+    classifier_from_env,
+    load_env,
+    model_from_env,
+)
 from triage.registry import UnknownTenantError, load_registry
 from triage.schemas import Decision, EmailIn
 from triage.store import DecisionStore, default_db_path
@@ -150,6 +157,14 @@ def make_provider() -> tuple[Provider, str]:
         raise InputError(str(err)) from None
 
 
+def judge_model() -> str:
+    """The judge's model id, from JUDGE_MODEL."""
+    try:
+        return model_from_env("JUDGE_MODEL")
+    except ProviderError as err:
+        raise InputError(str(err)) from None
+
+
 # ---------------------------------------------------------------------------
 # classify
 # ---------------------------------------------------------------------------
@@ -160,6 +175,8 @@ def summary(d: Decision) -> str:
         f"{d.category} / {d.urgency.value} -> {d.route.assign_to} "
         f"({d.route.sla_minutes} min) [{d.decided_by.value}]"
     )
+    if d.judge.ran:
+        line += f" judge: {d.judge.verdict.value if d.judge.verdict else 'failed'}"
     if d.needs_human and d.candidates:
         line += f" candidates: {', '.join(d.candidates)}"
     if d.error:
@@ -177,13 +194,18 @@ def cmd_classify(args: argparse.Namespace) -> int:
     except (UnknownTenantError, TaxonomyError) as err:
         raise InputError(str(err).strip("'\"")) from None
 
+    if args.rules_only and args.judge:
+        raise InputError("--judge needs a model; it cannot be used with --rules-only")
     if args.rules_only:
         provider: Provider | None = None
         model: str | None = None
     else:
         provider, model = make_provider()
+    judge = judge_model() if args.judge else None
 
-    decision = run_pipeline(email, taxonomy, provider, model, few_shot=args.few_shot)
+    decision = run_pipeline(
+        email, taxonomy, provider, model, few_shot=args.few_shot, judge_model=judge
+    )
 
     print(decision.model_dump_json(indent=2))
     print(summary(decision), file=sys.stderr)
@@ -211,6 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     classify.add_argument("--tenant", help="tenant id (required for .eml)")
     classify.add_argument("--rules-only", action="store_true", help="no API key: rules + keywords")
     classify.add_argument("--few-shot", action="store_true", help="add taxonomy examples")
+    classify.add_argument("--judge", action="store_true", help="second opinion (JUDGE_MODEL)")
     classify.add_argument("--db", help="decision log path (default: $TRIAGE_DB)")
     classify.add_argument("--no-save", action="store_true", help="do not log the decision")
     classify.set_defaults(func=cmd_classify)
