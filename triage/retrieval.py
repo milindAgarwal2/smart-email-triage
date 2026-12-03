@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -34,7 +35,20 @@ from triage.sanitize import sanitize
 from triage.schemas import EmailIn, Urgency
 from triage.taxonomy import Taxonomy, UnknownLabelError
 
-DEFAULT_EMBED_MODEL = "BAAI/bge-small-en-v1.5"
+DEFAULT_EMBED_MODEL = "BAAI/bge-small-en-v1.5"  # PLAN.md §4.8; EMBED_MODEL overrides it
+DEFAULT_CHROMA_PATH = Path(__file__).resolve().parents[1] / "data" / "chroma"
+
+
+def embed_model_from_env() -> str:
+    """`$EMBED_MODEL` if set, else bge-small (local and free, so a default is safe)."""
+    return os.environ.get("EMBED_MODEL", "").strip() or DEFAULT_EMBED_MODEL
+
+
+def default_chroma_path() -> Path:
+    """`$TRIAGE_CHROMA` if set, else data/chroma (not committed)."""
+    value = os.environ.get("TRIAGE_CHROMA", "").strip()
+    return Path(value) if value else DEFAULT_CHROMA_PATH
+
 
 # Where an example came from (PLAN.md §4.8). The feedback loop adds the human_* ones.
 Source = Literal["seed", "synthetic", "human_confirmed", "human_corrected"]
@@ -96,14 +110,17 @@ class FastEmbedEmbedder:
     lazily, so tests and rules-only runs never load it.
     """
 
-    def __init__(self, model_name: str = DEFAULT_EMBED_MODEL) -> None:
+    def __init__(self, model_name: str | None = None) -> None:
         from fastembed import TextEmbedding
+
+        model_name = model_name or embed_model_from_env()
 
         self.name = model_name
         self._model = TextEmbedding(model_name=model_name)
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        return [vec.tolist() for vec in self._model.embed(list(texts))]
+        # Small batches: one big batch was ~10x slower on this machine (v0.4 check).
+        return [vec.tolist() for vec in self._model.embed(list(texts), batch_size=8)]
 
 
 # --- The store -------------------------------------------------------------------------

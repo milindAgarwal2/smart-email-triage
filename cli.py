@@ -4,12 +4,14 @@
     python cli.py eval --rules-only                    # same as eval/run_eval.py
     python cli.py gen-data plan                        # same as eval/generate_synthetic.py
     python cli.py classify msg.eml --tenant hvac_demo  # raw email file
+    python cli.py seed data/hvac/emails_synthetic.jsonl --tenant hvac_demo  # example store
     cat email.json | python cli.py classify -          # JSON from stdin
 
 Options for classify:
     --rules-only     no API key, $0: safety rules + keywords (F-20)
     --few-shot       add the taxonomy's examples to the prompt
     --judge          second opinion from JUDGE_MODEL on risky / unsure emails (F-07)
+    --retrieval      add similar past emails as examples (run `seed` first; F-13)
     --tenant ID      tenant for .eml files; fills a missing tenant_id in JSON
                      (never overrides one that is there)
     --db PATH        decision log (default: $TRIAGE_DB or data/triage.db)
@@ -52,7 +54,7 @@ from triage.providers import (
 from triage.registry import UnknownTenantError, load_registry
 from triage.schemas import Decision, EmailIn
 from triage.store import DecisionStore, default_db_path
-from triage.taxonomy import TaxonomyError
+from triage.taxonomy import Taxonomy, TaxonomyError
 
 EXIT_OK = 0
 EXIT_INPUT = 2
@@ -165,6 +167,20 @@ def judge_model() -> str:
         raise InputError(str(err)) from None
 
 
+def make_embedder() -> Any:
+    """The real embedding model (replaced by a FakeEmbedder in tests)."""
+    from triage.retrieval import FastEmbedEmbedder
+
+    return FastEmbedEmbedder()
+
+
+def open_store(taxonomy: Taxonomy) -> Any:
+    """The tenant's example store at $TRIAGE_CHROMA (default data/chroma)."""
+    from triage.retrieval import ExampleStore, default_chroma_path, make_client
+
+    return ExampleStore(taxonomy, make_embedder(), make_client(default_chroma_path()))
+
+
 # ---------------------------------------------------------------------------
 # classify
 # ---------------------------------------------------------------------------
@@ -196,6 +212,16 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
     if args.rules_only and args.judge:
         raise InputError("--judge needs a model; it cannot be used with --rules-only")
+    if args.rules_only and args.retrieval:
+        raise InputError("--retrieval needs a model; it cannot be used with --rules-only")
+    retriever = None
+    if args.retrieval:
+        retriever = open_store(taxonomy)
+        if retriever.count() == 0:
+            raise InputError(
+                f"no examples stored for tenant '{taxonomy.tenant_id}'; run first: "
+                f"python cli.py seed <dataset.jsonl> --tenant {taxonomy.tenant_id}"
+            )
     if args.rules_only:
         provider: Provider | None = None
         model: str | None = None
@@ -204,7 +230,13 @@ def cmd_classify(args: argparse.Namespace) -> int:
     judge = judge_model() if args.judge else None
 
     decision = run_pipeline(
-        email, taxonomy, provider, model, few_shot=args.few_shot, judge_model=judge
+        email,
+        taxonomy,
+        provider,
+        model,
+        few_shot=args.few_shot,
+        judge_model=judge,
+        retriever=retriever,
     )
 
     print(decision.model_dump_json(indent=2))
@@ -214,6 +246,34 @@ def cmd_classify(args: argparse.Namespace) -> int:
         db = Path(args.db) if args.db else default_db_path()
         if not DecisionStore(db).save(decision):
             print(f"warning: decision not saved to {db} (see log)", file=sys.stderr)
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# seed: load a dataset's seed emails into the tenant's example store
+# ---------------------------------------------------------------------------
+
+
+def cmd_seed(args: argparse.Namespace) -> int:
+    from triage.dataset import DatasetError, load_dataset
+    from triage.retrieval import seed_store
+
+    try:
+        taxonomy = load_registry().get(args.tenant)
+    except (UnknownTenantError, TaxonomyError) as err:
+        raise InputError(str(err).strip("'\"")) from None
+    try:
+        emails = load_dataset(args.data)
+    except (DatasetError, FileNotFoundError) as err:
+        raise InputError(str(err)) from None
+
+    store = open_store(taxonomy)
+    n = seed_store(store, emails)  # seed split only (hard rule #6)
+    print(
+        f"stored {n} seed emails in {store.collection_name} ({store.count()} examples now); "
+        "eval emails are never added",
+        file=sys.stderr,
+    )
     return EXIT_OK
 
 
@@ -234,9 +294,17 @@ def build_parser() -> argparse.ArgumentParser:
     classify.add_argument("--rules-only", action="store_true", help="no API key: rules + keywords")
     classify.add_argument("--few-shot", action="store_true", help="add taxonomy examples")
     classify.add_argument("--judge", action="store_true", help="second opinion (JUDGE_MODEL)")
+    classify.add_argument(
+        "--retrieval", action="store_true", help="similar past emails as examples (run seed first)"
+    )
     classify.add_argument("--db", help="decision log path (default: $TRIAGE_DB)")
     classify.add_argument("--no-save", action="store_true", help="do not log the decision")
     classify.set_defaults(func=cmd_classify)
+
+    seed = commands.add_parser("seed", help="store a dataset's seed emails as examples")
+    seed.add_argument("data", help="dataset .jsonl (only split=seed rows are stored)")
+    seed.add_argument("--tenant", required=True, help="tenant id")
+    seed.set_defaults(func=cmd_seed)
 
     # Listed for --help only: main() hands `eval ...` and `gen-data ...` on unparsed.
     commands.add_parser("eval", help="score on the eval split (options: eval/run_eval.py --help)")

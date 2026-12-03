@@ -312,3 +312,93 @@ def test_untracked_files_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeyp
     assert ("status", "--porcelain", "--untracked-files=no") in calls
     assert run.metrics["run"]["git_dirty"] is False
     assert "| abc1234 |" in (tmp_path / "results" / "summary.md").read_text()
+
+
+# --- Retrieval mode (v0.4, F-13) ----------------------------------------------------------
+
+
+def seeded_store(dataset, tax):
+    from triage.retrieval import ExampleStore, FakeEmbedder, make_client, seed_store
+
+    store = ExampleStore(tax, FakeEmbedder(), make_client(_tmp_chroma()))
+    seed_store(store, dataset)
+    return store
+
+
+_CHROMA_DIRS: list = []
+
+
+def _tmp_chroma():
+    import tempfile
+
+    d = tempfile.TemporaryDirectory()
+    _CHROMA_DIRS.append(d)  # kept alive until the test module ends
+    return d.name
+
+
+def test_retrieval_mode_shows_seed_examples_and_records_them(dataset, tax, tmp_path):
+    fake = FakeProvider([answer("billing", "invoice")] * 4)
+    run = go(dataset, tax, tmp_path, fake, "test-model", retriever=seeded_store(dataset, tax))
+    assert run.metrics["mode"] == "retrieval"
+    assert run.out_dir.name.endswith("-retrieval")
+    assert "<<<BEGIN_PAST_EXAMPLE>>>" in fake.calls[0].user  # the seed email s1 was shown
+    rec = next(r for r in run.records if r["id"] == "e2")
+    assert rec["example_ids"] == ["s1"] and rec["best_similarity"] is not None
+    assert rec["novel"] in (True, False)
+    assert run.metrics["retrieval"]["n_with_examples"] == 4  # e1 was a safety-rule decision
+    assert "| retrieval |" in (tmp_path / "results" / "summary.md").read_text()
+
+
+def test_few_shot_and_retrieval_together_have_their_own_mode_name(dataset, tax, tmp_path):
+    fake = FakeProvider([answer("billing")] * 4)
+    run = go(dataset, tax, tmp_path, fake, "test-model", few_shot=True,
+             retriever=seeded_store(dataset, tax))  # fmt: skip
+    assert run.metrics["mode"] == "few_shot_retrieval"
+
+
+def test_runs_without_retrieval_record_no_examples(dataset, tax, tmp_path):
+    run = go(dataset, tax, tmp_path, FakeProvider([answer("billing")] * 4), "test-model")
+    assert "retrieval" not in run.metrics
+    assert all(r["example_ids"] == [] for r in run.records)
+
+
+def test_an_eval_email_retrieved_as_an_example_stops_the_run(dataset, tax, tmp_path):
+    # Hard rule #6: if an eval email is ever in the store, its own label would leak.
+    from triage.retrieval import Example
+    from triage.schemas import Urgency
+
+    class LeakyRetriever:
+        tenant_id = tax.tenant_id
+
+        def similar(self, email):
+            msg_id = email.message_id.strip("<>").split("@")[0]
+            return [Example(msg_id, "text", "billing", None, Urgency.NORMAL, "seed", 1.0)]
+
+    fake = FakeProvider([answer("billing")] * 4)
+    with pytest.raises(ValueError, match="leak"):
+        go(dataset, tax, tmp_path, fake, "test-model", retriever=LeakyRetriever())
+
+
+def test_retrieval_estimate_costs_more_and_k_zero_changes_nothing(dataset, tax):
+    zero = estimate_cost(dataset, tax, "claude-haiku-5-5")
+    assert estimate_cost(dataset, tax, "claude-haiku-5-5", retrieval_k=0) == zero
+    rag = estimate_cost(dataset, tax, "claude-haiku-5-5", retrieval_k=8)
+    assert rag.input_tokens > zero.input_tokens
+    assert rag.n_model_calls == zero.n_model_calls
+
+
+def test_eval_main_retrieval_dry_run_needs_no_key(capsys, monkeypatch, tmp_path):
+    from triage.evaluation import eval_main
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLASSIFIER_MODEL", "claude-haiku-5-5")
+    assert eval_main(["--dry-run", "--retrieval", "--results", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "retrieval" in out and "estimated cost" in out
+
+
+def test_eval_main_retrieval_with_rules_only_is_an_error(capsys, tmp_path):
+    from triage.evaluation import eval_main
+
+    assert eval_main(["--rules-only", "--retrieval", "--results", str(tmp_path)]) == 2
+    assert "--retrieval" in capsys.readouterr().err
