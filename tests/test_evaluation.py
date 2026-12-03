@@ -421,3 +421,100 @@ def test_eval_main_retrieval_with_rules_only_is_an_error(capsys, tmp_path):
 
     assert eval_main(["--rules-only", "--retrieval", "--results", str(tmp_path)]) == 2
     assert "--retrieval" in capsys.readouterr().err
+
+
+# --- Simulated feedback loop (v0.4 step 4): halves A and B --------------------------------
+
+
+def test_halves_are_disjoint_balanced_and_stable(dataset):
+    from triage.evaluation import split_halves
+
+    halves = split_halves(dataset)
+    eval_ids = {e.id for e in dataset if e.split == "eval"}
+    assert set(halves) == eval_ids  # every eval email, no seed email
+    a = {i for i, h in halves.items() if h == "A"}
+    b = {i for i, h in halves.items() if h == "B"}
+    assert a and b and not a & b and abs(len(a) - len(b)) <= 1
+    assert split_halves(list(reversed(dataset))) == halves  # file order does not matter
+
+
+def test_halves_on_the_real_dataset_balance_every_category():
+    from collections import Counter
+
+    from triage.evaluation import split_halves
+
+    data = load_dataset(Path(__file__).resolve().parents[1] / "data/hvac/emails_synthetic.jsonl")
+    halves = split_halves(data)
+    gold = {e.id: e.gold_category for e in data}
+    per = Counter((gold[i], h) for i, h in halves.items())
+    for cat in {gold[i] for i in halves}:
+        assert abs(per[(cat, "A")] - per[(cat, "B")]) <= 1, cat
+
+
+def test_reviewed_emails_join_the_store_as_human_confirmed(dataset, tax, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+    from triage.retrieval import FakeEmbedder
+
+    monkeypatch.setattr(evaluation, "make_embedder", lambda: FakeEmbedder())
+    reviewed = [e for e in dataset if e.id in ("e2", "e4")]
+    store, info = evaluation.build_eval_store(dataset, tax, tmp_path / "c", reviewed=reviewed)
+    assert info["n_examples"] == 1 and info["n_reviewed"] == 2
+    assert store.count() == 3
+    found = store.similar(reviewed[0].to_email_in(tax.tenant_id), k=3)
+    assert {x.source for x in found if x.example_id in ("e2", "e4")} == {"human_confirmed"}
+
+
+def write_rows(tmp_path):
+    path = tmp_path / "emails.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+    return str(path)
+
+
+def test_feedback_needs_retrieval_and_a_half(capsys, tmp_path):
+    from triage.evaluation import eval_main
+
+    data = write_rows(tmp_path)
+    assert eval_main(["--data", data, "--feedback", "--half", "B", "--dry-run"]) == 2
+    assert eval_main(["--data", data, "--feedback", "--retrieval", "--dry-run"]) == 2
+    assert "--feedback" in capsys.readouterr().err
+
+
+def test_feedback_run_scores_only_half_b_and_shows_half_a(capsys, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+    import triage.providers as providers
+    from triage.evaluation import eval_main, split_halves
+    from triage.retrieval import FakeEmbedder
+
+    data = write_rows(tmp_path)
+    halves = split_halves(load_dataset(Path(data)))
+    fake = FakeProvider([answer("billing")] * 10)
+    monkeypatch.setattr(providers, "classifier_from_env", lambda: (fake, "test-model"))
+    monkeypatch.setattr(evaluation, "make_embedder", lambda: FakeEmbedder())
+    results = tmp_path / "results"
+    code = eval_main(["--data", data, "--retrieval", "--feedback", "--half", "B",
+                      "--results", str(results)])  # fmt: skip
+    assert code == 0
+    [out_dir] = [p for p in results.iterdir() if p.is_dir()]
+    assert out_dir.name.endswith("-retrieval_feedback_half_b")
+    records = [
+        json.loads(line) for line in (out_dir / "predictions.jsonl").read_text().splitlines()
+    ]
+    assert {r["id"] for r in records} == {i for i, h in halves.items() if h == "B"}
+    half_a = {i for i, h in halves.items() if h == "A"}
+    shown = {x for r in records for x in r["example_ids"]}
+    assert shown & half_a  # reviewed half-A emails are used as examples
+    metrics = json.loads((out_dir / "metrics.json").read_text())
+    assert metrics["retrieval"]["n_reviewed"] == len(half_a)
+
+
+def test_half_without_feedback_scores_that_half_only(dataset, capsys, tmp_path):
+    from triage.evaluation import eval_main, split_halves
+
+    data = write_rows(tmp_path)
+    results = tmp_path / "results"
+    assert eval_main(["--data", data, "--rules-only", "--half", "A",
+                      "--results", str(results)]) == 0  # fmt: skip
+    [out_dir] = [p for p in results.iterdir() if p.is_dir()]
+    assert out_dir.name.endswith("-rules_only_half_a")
+    n = sum(1 for _ in (out_dir / "predictions.jsonl").read_text().splitlines())
+    assert n == sum(h == "A" for h in split_halves(dataset).values())

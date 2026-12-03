@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -115,6 +116,16 @@ def pick_emails(emails: list[DatasetEmail], limit: int | None = None) -> list[Da
             if queue and len(picked) < limit:
                 picked.append(queue.pop(0))
     return picked
+
+
+def split_halves(emails: list[DatasetEmail]) -> dict[str, str]:
+    """Split the eval emails into two fixed halves, "A" and "B" (v0.4 feedback loop).
+
+    Sorted by (category, id), then alternated, so both halves get every category
+    in equal measure (within one) and the split never depends on file order.
+    """
+    pool = sorted((e for e in emails if e.split == "eval"), key=lambda e: (e.gold_category, e.id))
+    return {e.id: "AB"[i % 2] for i, e in enumerate(pool)}
 
 
 # ---------------------------------------------------------------------------
@@ -221,9 +232,10 @@ def run_eval(
     now: datetime | None = None,
     retriever: Retriever | None = None,
     retrieval_info: dict[str, Any] | None = None,
+    mode_suffix: str = "",
 ) -> EvalRun:
     now = now or datetime.now().astimezone()
-    mode = mode_name(provider, few_shot, retrieval=retriever is not None)
+    mode = mode_name(provider, few_shot, retrieval=retriever is not None) + mode_suffix
     picked = pick_emails(emails, limit)
 
     records: list[dict[str, Any]] = []
@@ -589,19 +601,29 @@ def make_embedder() -> Any:
 
 
 def build_eval_store(
-    emails: list[DatasetEmail], taxonomy: Taxonomy, path: Path
+    emails: list[DatasetEmail],
+    taxonomy: Taxonomy,
+    path: Path,
+    reviewed: Sequence[DatasetEmail] = (),
 ) -> tuple[Any, dict[str, Any]]:
-    """A fresh store with only the seed split, built for one eval run.
+    """A fresh store with the seed split, built for one eval run.
 
-    Fresh every run, so runs are comparable and nothing added later (feedback,
-    other experiments) leaks in. Eval emails are never added (hard rule #6).
+    Fresh every run, so runs are comparable and nothing added by other runs leaks
+    in. `reviewed` simulates the feedback loop: eval emails of the OTHER half,
+    stored with their correct labels as if staff had reviewed them. Those emails
+    are never scored in the same run (the caller scores only the other half).
     """
     from triage.retrieval import ExampleStore, make_client, seed_store
 
     embedder = make_embedder()
     store = ExampleStore(taxonomy, embedder, make_client(path))
     n = seed_store(store, emails)
-    return store, {"embedder": embedder.name, "n_examples": n}
+    store.add_many(
+        (e.to_email_in(taxonomy.tenant_id), e.id, e.gold_category, e.gold_subtype,
+         e.gold_urgency, "human_confirmed", None)
+        for e in reviewed
+    )  # fmt: skip
+    return store, {"embedder": embedder.name, "n_examples": n, "n_reviewed": len(reviewed)}
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +649,14 @@ def eval_main(argv: list[str]) -> int:
         action="store_true",
         help="add similar seed emails as examples (fresh store from the seed split each run)",
     )
+    parser.add_argument(
+        "--half", choices=["A", "B"], help="score only this fixed half of the eval emails"
+    )
+    parser.add_argument(
+        "--feedback",
+        action="store_true",
+        help="with --retrieval and --half: also store the OTHER half, with correct labels",
+    )
     parser.add_argument("--limit", type=int, help="score only N emails (categories in turn)")
     parser.add_argument("--dry-run", action="store_true", help="estimate cost; no API call")
     parser.add_argument("--results", default=str(DEFAULT_RESULTS), help="results folder")
@@ -639,6 +669,19 @@ def eval_main(argv: list[str]) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
 
+    if args.feedback and not (args.retrieval and args.half):
+        print("error: --feedback needs --retrieval and --half", file=sys.stderr)
+        return 2
+    reviewed: list[DatasetEmail] = []
+    suffix = ""
+    if args.half:
+        halves = split_halves(emails)
+        other = "B" if args.half == "A" else "A"
+        if args.feedback:
+            reviewed = [e for e in emails if halves.get(e.id) == other]
+        # Seeds stay (for the store); only the chosen half of the eval emails is scored.
+        emails = [e for e in emails if e.split == "seed" or halves.get(e.id) == args.half]
+        suffix = ("_feedback" if args.feedback else "") + f"_half_{args.half.lower()}"
     if args.rules_only and args.retrieval:
         print(
             "error: --retrieval needs a model; it cannot be used with --rules-only", file=sys.stderr
@@ -655,7 +698,7 @@ def eval_main(argv: list[str]) -> int:
             est = estimate_cost(
                 emails, taxonomy, model, few_shot=args.few_shot, limit=args.limit, retrieval_k=k
             )
-            mode = model_mode(args.few_shot, args.retrieval)
+            mode = model_mode(args.few_shot, args.retrieval) + suffix
             print(
                 f"{model}, {mode}: {est.n_emails} emails, {est.n_model_calls} model calls "
                 f"(the rest are decided by safety rules), about {est.input_tokens:,} input "
@@ -673,11 +716,15 @@ def eval_main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="triage-eval-chroma-") as chroma_dir:
         retriever, info = None, None
         if args.retrieval:
-            retriever, info = build_eval_store(emails, taxonomy, Path(chroma_dir))
-            print(f"retrieval: {info['n_examples']} seed examples, embedder {info['embedder']}")
+            retriever, info = build_eval_store(emails, taxonomy, Path(chroma_dir), reviewed)
+            print(
+                f"retrieval: {info['n_examples']} seed + {info['n_reviewed']} reviewed examples, "
+                f"embedder {info['embedder']}"
+            )
         run = run_eval(emails, taxonomy, provider, model_id, few_shot=args.few_shot,
                        limit=args.limit, results_root=Path(args.results),
-                       retriever=retriever, retrieval_info=info)  # fmt: skip
+                       retriever=retriever, retrieval_info=info,
+                       mode_suffix=suffix)  # fmt: skip
     m = run.metrics
     print(render_report(m, list(next(iter(m["confusion"].values())).keys())).split("\n## ")[0])
     print(
