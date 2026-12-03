@@ -48,3 +48,5 @@ judge (claude-sonnet-5-5) re-classified every email that reached the classifier
 | 2026-12-02 21:51 | zero_shot | claude-haiku-5-5 | 190 | 95.8% | 0.960 | 0.0% | 100.0% | 94.7% | $0.00045 | 2282 | c4a15f9* | 20261202-215132-zero_shot |
 | 2026-12-02 21:56 | few_shot | claude-haiku-5-5 | 190 | 94.2% | 0.943 | 0.0% | 100.0% | 94.2% | $0.00050 | 2347 | c4a15f9* | 20261202-215646-few_shot |
 | 2026-12-02 22:02 | retrieval | claude-haiku-5-5 | 190 | 95.8% | 0.960 | 0.0% | 100.0% | 94.7% | $0.00068 | 2287 | c4a15f9* | 20261202-220208-retrieval |
+| 2026-12-02 22:27 | retrieval_feedback_half_b | claude-haiku-5-5 | 95 | 95.8% | 0.960 | 0.0% | 100.0% | 93.7% | $0.00066 | 2448 | 32e03be | 20261202-222749-retrieval_feedback_half_b |
+| 2026-12-02 22:31 | retrieval_feedback_half_b | claude-haiku-5-5 | 95 | 96.8% | 0.970 | 0.0% | 100.0% | 94.7% | $0.00066 | 2237 | 32e03be | 20261202-223100-retrieval_feedback_half_b |
