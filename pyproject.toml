@@ -10,6 +10,8 @@ dependencies = [
     "pyyaml>=6.0",
     "anthropic>=2.14",
     "python-dotenv>=1.0",
+    "fastembed>=0.9",  # local embedding model for retrieval (v0.4)
+    "chromadb>=1.5",  # per-tenant vector store (v0.4)
 ]
 
 [project.optional-dependencies]
