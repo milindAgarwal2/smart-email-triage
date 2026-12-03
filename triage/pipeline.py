@@ -39,6 +39,7 @@ from triage.classifier import classify
 from triage.judge import JudgeResult, judge
 from triage.keywords import RULES_ONLY_MODEL, keyword_classify
 from triage.providers import Provider
+from triage.retrieval import Example, Retriever, is_novel
 from triage.rules import RANK, RulesResult, apply_rules
 from triage.safety import SafetyHit, check_email
 from triage.sanitize import sanitize
@@ -49,6 +50,7 @@ from triage.schemas import (
     EmailIn,
     JudgeSummary,
     ModelsUsed,
+    RetrievalSummary,
     Route,
     Sentiment,
     Urgency,
@@ -138,7 +140,9 @@ def _keyword_output(category: str) -> ClassifierOutput:
     )
 
 
-def judge_triggers(out: ClassifierOutput, taxonomy: Taxonomy) -> list[str]:
+def judge_triggers(
+    out: ClassifierOutput, taxonomy: Taxonomy, retrieval: RetrievalSummary | None = None
+) -> list[str]:
     """Why this classifier answer should be judged (empty: no judge). PLAN.md §4.4."""
     triggers: list[str] = []
     category = taxonomy.get(out.category)
@@ -149,7 +153,35 @@ def judge_triggers(out: ClassifierOutput, taxonomy: Taxonomy) -> list[str]:
         triggers.append(f"confidence {out.confidence:.2f} < {threshold:.2f}")
     if out.injection_suspected:
         triggers.append("injection suspected")
-    return triggers  # novelty joins in v0.4
+    if retrieval is not None and retrieval.novel:  # F-14, D55
+        if retrieval.error:
+            triggers.append("retrieval failed")
+        elif retrieval.best_similarity is None:
+            triggers.append("novel email (no stored examples)")
+        else:
+            triggers.append(
+                f"novel email (best similarity {retrieval.best_similarity:.2f} < "
+                f"{taxonomy.thresholds.novelty_min_similarity:.2f})"
+            )
+    return triggers
+
+
+def _retrieve(
+    email: EmailIn, taxonomy: Taxonomy, retriever: Retriever
+) -> tuple[list[Example], RetrievalSummary]:
+    """Look up similar past emails. A failure never stops the email (hard rule #4):
+    it is classified without examples and counts as novel, so the judge looks at it."""
+    try:
+        found = list(retriever.similar(email))
+    except Exception as err:  # any store/model failure: degrade, never crash
+        log.warning("retrieval failed for %s: %s", email.message_id, err)
+        return [], RetrievalSummary(novel=True, error=f"retrieval failed: {err}"[:300])
+    return found, RetrievalSummary(
+        used=True,
+        example_ids=[x.example_id for x in found],
+        best_similarity=found[0].similarity if found else None,
+        novel=is_novel(found, taxonomy.thresholds.novelty_min_similarity),
+    )
 
 
 @dataclass(frozen=True)
@@ -214,11 +246,14 @@ def run_pipeline(
     *,
     few_shot: bool = False,
     judge_model: str | None = None,
+    retriever: Retriever | None = None,
 ) -> Decision:
     """Triage one email. Never raises for a bad answer or an internal error.
 
     `provider=None` is rules-only mode: keywords instead of a model (F-20).
     `judge_model` turns the judge on (same provider; None = no judge).
+    `retriever` adds similar past emails to the classifier prompt (v0.4); the judge
+    never sees them (D56).
     """
     if email.tenant_id != taxonomy.tenant_id:
         # The caller picked the wrong taxonomy: a bug, never silently "fixed" (hard rule #5).
@@ -230,6 +265,12 @@ def run_pipeline(
         raise ValueError("a model id is required when a provider is given")
     if judge_model and provider is None:
         raise ValueError("the judge needs a provider; rules-only mode has no judge")
+    if retriever is not None and retriever.tenant_id != taxonomy.tenant_id:
+        # Another business's examples must never reach this prompt (hard rule #5).
+        raise ValueError(
+            f"retriever tenant '{retriever.tenant_id}' does not match taxonomy tenant "
+            f"'{taxonomy.tenant_id}'"
+        )
 
     start = time.perf_counter()
     try:
@@ -237,6 +278,8 @@ def run_pipeline(
         hits = check_email(email, taxonomy.safety_rule_sets)
         if hits:
             return _safety_decision(email, taxonomy, hits[0], start)
+
+        retrieval = RetrievalSummary()
 
         # 2a. Rules-only: keywords pick the category, or a human does.
         if provider is None:
@@ -256,10 +299,15 @@ def run_pipeline(
             cost: float | None = 0.0
             from_model = False
 
-        # 2b. Classifier.
+        # 2b. Classifier, with similar past emails as examples when a retriever is given.
         else:
             assert model is not None  # checked above
-            result = classify(email, taxonomy, provider, model, few_shot=few_shot)
+            examples: list[Example] = []
+            if retriever is not None:
+                examples, retrieval = _retrieve(email, taxonomy, retriever)
+            result = classify(
+                email, taxonomy, provider, model, few_shot=few_shot, examples=examples
+            )
             if result.output is None:
                 return _fallback_decision(
                     email,
@@ -284,7 +332,7 @@ def run_pipeline(
         summary = JudgeSummary()
         verdict: JudgeResult | None = None
         judge_used: str | None = None
-        triggers = judge_triggers(out, taxonomy) if from_model and judge_model else []
+        triggers = judge_triggers(out, taxonomy, retrieval) if from_model and judge_model else []
         if triggers:
             assert provider is not None and judge_model is not None
             verdict = judge(email, taxonomy, out, provider, judge_model)
@@ -346,6 +394,7 @@ def run_pipeline(
             injection_suspected=out.injection_suspected or clean.injection_suspected,
             error=error,
             judge=summary,
+            retrieval=retrieval,
             models=ModelsUsed(classifier=used_model, judge=judge_used),
             latency_ms=_elapsed_ms(start),
             cost_usd=cost,

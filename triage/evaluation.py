@@ -28,13 +28,15 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from triage.classifier import output_schema, system_prompt, user_prompt
+from triage.classifier import MAX_EXAMPLE_CHARS, output_schema, system_prompt, user_prompt
 from triage.dataset import DatasetEmail
 from triage.metrics import (
     accuracy,
@@ -47,6 +49,7 @@ from triage.metrics import (
 )
 from triage.pipeline import run_pipeline
 from triage.providers import PRICES_PER_MTOK, Provider
+from triage.retrieval import Retriever
 from triage.safety import check_email
 from triage.sanitize import sanitize
 from triage.schemas import DecidedBy, Decision
@@ -54,6 +57,8 @@ from triage.taxonomy import Taxonomy
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RESULTS = ROOT / "eval" / "results"
+# Tracked result logs that runs append to (ignored by the git-dirty check).
+RESULT_LOGS = ("eval/results/summary.md", "eval/results/calibration.md")
 
 MAX_PROVIDER_ERRORS_IN_A_ROW = 5
 PROVIDER_ERROR_PREFIX = "provider error"  # how the classifier reports one
@@ -66,10 +71,29 @@ OUTPUT_TOKENS_HIGH = 1_500
 RETRY_ALLOWANCE = 1.10
 
 
-def mode_name(provider: Provider | None, few_shot: bool) -> str:
-    if provider is None:
-        return "rules_only"
+def mode_name(provider: Provider | None, few_shot: bool, retrieval: bool = False) -> str:
+    return "rules_only" if provider is None else model_mode(few_shot, retrieval)
+
+
+def model_mode(few_shot: bool, retrieval: bool = False) -> str:
+    """The name of a model run: zero_shot, few_shot, retrieval or few_shot_retrieval."""
+    if retrieval:
+        return "few_shot_retrieval" if few_shot else "retrieval"
     return "few_shot" if few_shot else "zero_shot"
+
+
+# Per retrieved example: the fence markers, "Correct labels: {...}" and spacing.
+EXAMPLE_OVERHEAD_CHARS = 150
+EXAMPLES_INTRO_CHARS = 300
+
+
+def _examples_chars(emails: list[DatasetEmail], k: int) -> int:
+    """Rough size of the examples block: k examples of average seed length (capped)."""
+    seeds = [e for e in emails if e.split == "seed"]
+    if k <= 0 or not seeds:
+        return 0
+    avg = sum(min(len(e.subject) + len(e.body) + 1, MAX_EXAMPLE_CHARS) for e in seeds) / len(seeds)
+    return EXAMPLES_INTRO_CHARS + min(k, len(seeds)) * int(avg + EXAMPLE_OVERHEAD_CHARS)
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +118,16 @@ def pick_emails(emails: list[DatasetEmail], limit: int | None = None) -> list[Da
     return picked
 
 
+def split_halves(emails: list[DatasetEmail]) -> dict[str, str]:
+    """Split the eval emails into two fixed halves, "A" and "B" (v0.4 feedback loop).
+
+    Sorted by (category, id), then alternated, so both halves get every category
+    in equal measure (within one) and the split never depends on file order.
+    """
+    pool = sorted((e for e in emails if e.split == "eval"), key=lambda e: (e.gold_category, e.id))
+    return {e.id: "AB"[i % 2] for i, e in enumerate(pool)}
+
+
 # ---------------------------------------------------------------------------
 # Cost estimate (dry run)
 # ---------------------------------------------------------------------------
@@ -116,11 +150,17 @@ def estimate_cost(
     *,
     few_shot: bool = False,
     limit: int | None = None,
+    retrieval_k: int = 0,
 ) -> CostEstimate:
-    """Estimate a model run's cost from prompt sizes. Never calls a provider."""
+    """Estimate a model run's cost from prompt sizes. Never calls a provider.
+
+    `retrieval_k` > 0 adds an estimated examples block to every call (from the
+    average seed email length; the real examples are not looked up).
+    """
     picked = pick_emails(emails, limit)
     fixed_chars = len(system_prompt(taxonomy, few_shot=few_shot))
     fixed_chars += len(json.dumps(output_schema(taxonomy)))
+    fixed_chars += _examples_chars(emails, retrieval_k)
     calls = 0
     chars = 0
     for e in picked:
@@ -170,6 +210,9 @@ def _record(e: DatasetEmail, d: Decision) -> dict[str, Any]:
         "confidence": d.confidence,
         "correct": d.category == e.gold_category,
         "error": d.error,
+        "example_ids": d.retrieval.example_ids,  # retrieval mode (v0.4); else []
+        "best_similarity": d.retrieval.best_similarity,
+        "novel": d.retrieval.novel,
         "cost_usd": d.cost_usd,
         "latency_ms": d.latency_ms,
         "decision": d.model_dump(mode="json"),
@@ -187,9 +230,12 @@ def run_eval(
     results_root: Path = DEFAULT_RESULTS,
     summary_path: Path | None = None,
     now: datetime | None = None,
+    retriever: Retriever | None = None,
+    retrieval_info: dict[str, Any] | None = None,
+    mode_suffix: str = "",
 ) -> EvalRun:
     now = now or datetime.now().astimezone()
-    mode = mode_name(provider, few_shot)
+    mode = mode_name(provider, few_shot, retrieval=retriever is not None) + mode_suffix
     picked = pick_emails(emails, limit)
 
     records: list[dict[str, Any]] = []
@@ -197,7 +243,12 @@ def run_eval(
     stopped_early = False
     for e in picked:
         d = run_pipeline(e.to_email_in(taxonomy.tenant_id), taxonomy, provider, model,
-                         few_shot=few_shot)  # fmt: skip
+                         few_shot=few_shot, retriever=retriever)  # fmt: skip
+        if e.id in d.retrieval.example_ids:
+            # Hard rule #6: an eval email in the store would show the model its own label.
+            raise ValueError(
+                f"leak: eval email {e.id} was retrieved as an example; rebuild the store"
+            )
         records.append(_record(e, d))
         if d.error and d.error.startswith(PROVIDER_ERROR_PREFIX):
             provider_errors += 1
@@ -217,6 +268,8 @@ def run_eval(
         provider_errors=provider_errors,
         run=_run_info(taxonomy, provider, few_shot, now),
     )
+    if retriever is not None:
+        metrics["retrieval"] = _retrieval_stats(records, taxonomy, retrieval_info)
 
     out_dir = _new_out_dir(results_root, now, mode)
     _write_outputs(out_dir, records, metrics, taxonomy)
@@ -323,6 +376,23 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip()
 
 
+def _retrieval_stats(
+    records: list[dict[str, Any]], taxonomy: Taxonomy, info: dict[str, Any] | None
+) -> dict[str, Any]:
+    """How retrieval behaved: how many emails got examples, how many were novel."""
+    looked_up = [r for r in records if r["decision"]["retrieval"]["used"]]
+    sims = [r["best_similarity"] for r in looked_up if r["best_similarity"] is not None]
+    return {
+        **(info or {}),
+        "k": taxonomy.thresholds.retrieval_k,
+        "novelty_min_similarity": taxonomy.thresholds.novelty_min_similarity,
+        "n_with_examples": len(looked_up),
+        "n_novel": sum(r["novel"] for r in looked_up),
+        "n_failed": sum(bool(r["decision"]["retrieval"]["error"]) for r in records),
+        "mean_best_similarity": sum(sims) / len(sims) if sims else None,
+    }
+
+
 def _short_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -332,6 +402,11 @@ def _run_info(
 ) -> dict[str, Any]:
     # Only changes to tracked files count: new result folders must not mark a run dirty.
     status = _git("status", "--porcelain", "--untracked-files=no")
+    if status is not None:
+        # Each run appends a row to these tracked logs; that is not a code change.
+        status = "\n".join(
+            line for line in status.splitlines() if line.split(maxsplit=1)[-1] not in RESULT_LOGS
+        )
     prompt_hash = None
     if provider is not None:
         prompt = system_prompt(taxonomy, few_shot=few_shot)
@@ -518,6 +593,39 @@ def _append_summary(path: Path, m: dict[str, Any], out_dir: Path) -> None:
         f.write("| " + " | ".join(cells) + " |\n")
 
 
+def make_embedder() -> Any:
+    """The real embedding model (replaced by a FakeEmbedder in tests)."""
+    from triage.retrieval import FastEmbedEmbedder
+
+    return FastEmbedEmbedder()
+
+
+def build_eval_store(
+    emails: list[DatasetEmail],
+    taxonomy: Taxonomy,
+    path: Path,
+    reviewed: Sequence[DatasetEmail] = (),
+) -> tuple[Any, dict[str, Any]]:
+    """A fresh store with the seed split, built for one eval run.
+
+    Fresh every run, so runs are comparable and nothing added by other runs leaks
+    in. `reviewed` simulates the feedback loop: eval emails of the OTHER half,
+    stored with their correct labels as if staff had reviewed them. Those emails
+    are never scored in the same run (the caller scores only the other half).
+    """
+    from triage.retrieval import ExampleStore, make_client, seed_store
+
+    embedder = make_embedder()
+    store = ExampleStore(taxonomy, embedder, make_client(path))
+    n = seed_store(store, emails)
+    store.add_many(
+        (e.to_email_in(taxonomy.tenant_id), e.id, e.gold_category, e.gold_subtype,
+         e.gold_urgency, "human_confirmed", None)
+        for e in reviewed
+    )  # fmt: skip
+    return store, {"embedder": embedder.name, "n_examples": n, "n_reviewed": len(reviewed)}
+
+
 # ---------------------------------------------------------------------------
 # Command line (eval/run_eval.py and `cli.py eval` call this)
 # ---------------------------------------------------------------------------
@@ -536,6 +644,19 @@ def eval_main(argv: list[str]) -> int:
     parser.add_argument("--taxonomy", default=str(ROOT / "taxonomies" / "hvac.yaml"))
     parser.add_argument("--rules-only", action="store_true", help="no API key, $0")
     parser.add_argument("--few-shot", action="store_true", help="add taxonomy examples")
+    parser.add_argument(
+        "--retrieval",
+        action="store_true",
+        help="add similar seed emails as examples (fresh store from the seed split each run)",
+    )
+    parser.add_argument(
+        "--half", choices=["A", "B"], help="score only this fixed half of the eval emails"
+    )
+    parser.add_argument(
+        "--feedback",
+        action="store_true",
+        help="with --retrieval and --half: also store the OTHER half, with correct labels",
+    )
     parser.add_argument("--limit", type=int, help="score only N emails (categories in turn)")
     parser.add_argument("--dry-run", action="store_true", help="estimate cost; no API call")
     parser.add_argument("--results", default=str(DEFAULT_RESULTS), help="results folder")
@@ -548,6 +669,24 @@ def eval_main(argv: list[str]) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
 
+    if args.feedback and not (args.retrieval and args.half):
+        print("error: --feedback needs --retrieval and --half", file=sys.stderr)
+        return 2
+    reviewed: list[DatasetEmail] = []
+    suffix = ""
+    if args.half:
+        halves = split_halves(emails)
+        other = "B" if args.half == "A" else "A"
+        if args.feedback:
+            reviewed = [e for e in emails if halves.get(e.id) == other]
+        # Seeds stay (for the store); only the chosen half of the eval emails is scored.
+        emails = [e for e in emails if e.split == "seed" or halves.get(e.id) == args.half]
+        suffix = ("_feedback" if args.feedback else "") + f"_half_{args.half.lower()}"
+    if args.rules_only and args.retrieval:
+        print(
+            "error: --retrieval needs a model; it cannot be used with --rules-only", file=sys.stderr
+        )
+        return 2
     if args.rules_only and args.dry_run:
         print("rules-only costs $0; nothing to estimate")
         return 0
@@ -555,8 +694,11 @@ def eval_main(argv: list[str]) -> int:
     try:
         if args.dry_run:
             model = model_from_env("CLASSIFIER_MODEL")
-            est = estimate_cost(emails, taxonomy, model, few_shot=args.few_shot, limit=args.limit)
-            mode = "few-shot" if args.few_shot else "zero-shot"
+            k = taxonomy.thresholds.retrieval_k if args.retrieval else 0
+            est = estimate_cost(
+                emails, taxonomy, model, few_shot=args.few_shot, limit=args.limit, retrieval_k=k
+            )
+            mode = model_mode(args.few_shot, args.retrieval) + suffix
             print(
                 f"{model}, {mode}: {est.n_emails} emails, {est.n_model_calls} model calls "
                 f"(the rest are decided by safety rules), about {est.input_tokens:,} input "
@@ -571,8 +713,18 @@ def eval_main(argv: list[str]) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
 
-    run = run_eval(emails, taxonomy, provider, model_id, few_shot=args.few_shot,
-                   limit=args.limit, results_root=Path(args.results))  # fmt: skip
+    with tempfile.TemporaryDirectory(prefix="triage-eval-chroma-") as chroma_dir:
+        retriever, info = None, None
+        if args.retrieval:
+            retriever, info = build_eval_store(emails, taxonomy, Path(chroma_dir), reviewed)
+            print(
+                f"retrieval: {info['n_examples']} seed + {info['n_reviewed']} reviewed examples, "
+                f"embedder {info['embedder']}"
+            )
+        run = run_eval(emails, taxonomy, provider, model_id, few_shot=args.few_shot,
+                       limit=args.limit, results_root=Path(args.results),
+                       retriever=retriever, retrieval_info=info,
+                       mode_suffix=suffix)  # fmt: skip
     m = run.metrics
     print(render_report(m, list(next(iter(m["confusion"].values())).keys())).split("\n## ")[0])
     print(

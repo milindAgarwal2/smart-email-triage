@@ -11,6 +11,8 @@ __pycache__/
 
 # Local data / outputs
 data/*.db
+# per-tenant example store (cli.py seed; rebuilt from the dataset)
+data/chroma/
 # synthetic emails awaiting review (eval/generate_synthetic.py)
 data/*/candidates.jsonl
 eval/results/*

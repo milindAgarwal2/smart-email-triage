@@ -82,7 +82,7 @@ class Category(StrictModel):
 class Thresholds(StrictModel):
     judge_below_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
     retrieval_k: int = Field(default=8, ge=1)  # v0.4
-    novelty_min_similarity: float = Field(default=0.55, ge=0.0, le=1.0)  # v0.4
+    novelty_min_similarity: float = Field(default=0.70, ge=0.0, le=1.0)  # bge-small scale (D55)
 
 
 class Fallback(StrictModel):

@@ -312,3 +312,209 @@ def test_untracked_files_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeyp
     assert ("status", "--porcelain", "--untracked-files=no") in calls
     assert run.metrics["run"]["git_dirty"] is False
     assert "| abc1234 |" in (tmp_path / "results" / "summary.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("status", "dirty"),
+    [
+        (" M eval/results/summary.md", False),  # the run's own row from an earlier run
+        (" M eval/results/summary.md\n M eval/results/calibration.md", False),
+        (" M eval/results/summary.md\n M triage/pipeline.py", True),  # real code change
+        ("M  taxonomies/hvac.yaml", True),
+    ],
+)
+def test_result_logs_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeypatch, status, dirty):
+    # Each run appends to summary.md (tracked); that must not flag the next run as dirty.
+    import triage.evaluation as evaluation
+
+    monkeypatch.setattr(
+        evaluation, "_git", lambda *a: status.strip() if a[0] == "status" else "abc1234"
+    )
+    assert go(dataset, tax, tmp_path).metrics["run"]["git_dirty"] is dirty
+
+
+# --- Retrieval mode (v0.4, F-13) ----------------------------------------------------------
+
+
+def seeded_store(dataset, tax):
+    from triage.retrieval import ExampleStore, FakeEmbedder, make_client, seed_store
+
+    store = ExampleStore(tax, FakeEmbedder(), make_client(_tmp_chroma()))
+    seed_store(store, dataset)
+    return store
+
+
+_CHROMA_DIRS: list = []
+
+
+def _tmp_chroma():
+    import tempfile
+
+    d = tempfile.TemporaryDirectory()
+    _CHROMA_DIRS.append(d)  # kept alive until the test module ends
+    return d.name
+
+
+def test_retrieval_mode_shows_seed_examples_and_records_them(dataset, tax, tmp_path):
+    fake = FakeProvider([answer("billing", "invoice")] * 4)
+    run = go(dataset, tax, tmp_path, fake, "test-model", retriever=seeded_store(dataset, tax))
+    assert run.metrics["mode"] == "retrieval"
+    assert run.out_dir.name.endswith("-retrieval")
+    assert "<<<BEGIN_PAST_EXAMPLE>>>" in fake.calls[0].user  # the seed email s1 was shown
+    rec = next(r for r in run.records if r["id"] == "e2")
+    assert rec["example_ids"] == ["s1"] and rec["best_similarity"] is not None
+    assert rec["novel"] in (True, False)
+    assert run.metrics["retrieval"]["n_with_examples"] == 4  # e1 was a safety-rule decision
+    assert "| retrieval |" in (tmp_path / "results" / "summary.md").read_text()
+
+
+def test_few_shot_and_retrieval_together_have_their_own_mode_name(dataset, tax, tmp_path):
+    fake = FakeProvider([answer("billing")] * 4)
+    run = go(dataset, tax, tmp_path, fake, "test-model", few_shot=True,
+             retriever=seeded_store(dataset, tax))  # fmt: skip
+    assert run.metrics["mode"] == "few_shot_retrieval"
+
+
+def test_runs_without_retrieval_record_no_examples(dataset, tax, tmp_path):
+    run = go(dataset, tax, tmp_path, FakeProvider([answer("billing")] * 4), "test-model")
+    assert "retrieval" not in run.metrics
+    assert all(r["example_ids"] == [] for r in run.records)
+
+
+def test_an_eval_email_retrieved_as_an_example_stops_the_run(dataset, tax, tmp_path):
+    # Hard rule #6: if an eval email is ever in the store, its own label would leak.
+    from triage.retrieval import Example
+    from triage.schemas import Urgency
+
+    class LeakyRetriever:
+        tenant_id = tax.tenant_id
+
+        def similar(self, email):
+            msg_id = email.message_id.strip("<>").split("@")[0]
+            return [Example(msg_id, "text", "billing", None, Urgency.NORMAL, "seed", 1.0)]
+
+    fake = FakeProvider([answer("billing")] * 4)
+    with pytest.raises(ValueError, match="leak"):
+        go(dataset, tax, tmp_path, fake, "test-model", retriever=LeakyRetriever())
+
+
+def test_retrieval_estimate_costs_more_and_k_zero_changes_nothing(dataset, tax):
+    zero = estimate_cost(dataset, tax, "claude-haiku-5-5")
+    assert estimate_cost(dataset, tax, "claude-haiku-5-5", retrieval_k=0) == zero
+    rag = estimate_cost(dataset, tax, "claude-haiku-5-5", retrieval_k=8)
+    assert rag.input_tokens > zero.input_tokens
+    assert rag.n_model_calls == zero.n_model_calls
+
+
+def test_eval_main_retrieval_dry_run_needs_no_key(capsys, monkeypatch, tmp_path):
+    from triage.evaluation import eval_main
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLASSIFIER_MODEL", "claude-haiku-5-5")
+    assert eval_main(["--dry-run", "--retrieval", "--results", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "retrieval" in out and "estimated cost" in out
+
+
+def test_eval_main_retrieval_with_rules_only_is_an_error(capsys, tmp_path):
+    from triage.evaluation import eval_main
+
+    assert eval_main(["--rules-only", "--retrieval", "--results", str(tmp_path)]) == 2
+    assert "--retrieval" in capsys.readouterr().err
+
+
+# --- Simulated feedback loop (v0.4 step 4): halves A and B --------------------------------
+
+
+def test_halves_are_disjoint_balanced_and_stable(dataset):
+    from triage.evaluation import split_halves
+
+    halves = split_halves(dataset)
+    eval_ids = {e.id for e in dataset if e.split == "eval"}
+    assert set(halves) == eval_ids  # every eval email, no seed email
+    a = {i for i, h in halves.items() if h == "A"}
+    b = {i for i, h in halves.items() if h == "B"}
+    assert a and b and not a & b and abs(len(a) - len(b)) <= 1
+    assert split_halves(list(reversed(dataset))) == halves  # file order does not matter
+
+
+def test_halves_on_the_real_dataset_balance_every_category():
+    from collections import Counter
+
+    from triage.evaluation import split_halves
+
+    data = load_dataset(Path(__file__).resolve().parents[1] / "data/hvac/emails_synthetic.jsonl")
+    halves = split_halves(data)
+    gold = {e.id: e.gold_category for e in data}
+    per = Counter((gold[i], h) for i, h in halves.items())
+    for cat in {gold[i] for i in halves}:
+        assert abs(per[(cat, "A")] - per[(cat, "B")]) <= 1, cat
+
+
+def test_reviewed_emails_join_the_store_as_human_confirmed(dataset, tax, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+    from triage.retrieval import FakeEmbedder
+
+    monkeypatch.setattr(evaluation, "make_embedder", lambda: FakeEmbedder())
+    reviewed = [e for e in dataset if e.id in ("e2", "e4")]
+    store, info = evaluation.build_eval_store(dataset, tax, tmp_path / "c", reviewed=reviewed)
+    assert info["n_examples"] == 1 and info["n_reviewed"] == 2
+    assert store.count() == 3
+    found = store.similar(reviewed[0].to_email_in(tax.tenant_id), k=3)
+    assert {x.source for x in found if x.example_id in ("e2", "e4")} == {"human_confirmed"}
+
+
+def write_rows(tmp_path):
+    path = tmp_path / "emails.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+    return str(path)
+
+
+def test_feedback_needs_retrieval_and_a_half(capsys, tmp_path):
+    from triage.evaluation import eval_main
+
+    data = write_rows(tmp_path)
+    assert eval_main(["--data", data, "--feedback", "--half", "B", "--dry-run"]) == 2
+    assert eval_main(["--data", data, "--feedback", "--retrieval", "--dry-run"]) == 2
+    assert "--feedback" in capsys.readouterr().err
+
+
+def test_feedback_run_scores_only_half_b_and_shows_half_a(capsys, tmp_path, monkeypatch):
+    import triage.evaluation as evaluation
+    import triage.providers as providers
+    from triage.evaluation import eval_main, split_halves
+    from triage.retrieval import FakeEmbedder
+
+    data = write_rows(tmp_path)
+    halves = split_halves(load_dataset(Path(data)))
+    fake = FakeProvider([answer("billing")] * 10)
+    monkeypatch.setattr(providers, "classifier_from_env", lambda: (fake, "test-model"))
+    monkeypatch.setattr(evaluation, "make_embedder", lambda: FakeEmbedder())
+    results = tmp_path / "results"
+    code = eval_main(["--data", data, "--retrieval", "--feedback", "--half", "B",
+                      "--results", str(results)])  # fmt: skip
+    assert code == 0
+    [out_dir] = [p for p in results.iterdir() if p.is_dir()]
+    assert out_dir.name.endswith("-retrieval_feedback_half_b")
+    records = [
+        json.loads(line) for line in (out_dir / "predictions.jsonl").read_text().splitlines()
+    ]
+    assert {r["id"] for r in records} == {i for i, h in halves.items() if h == "B"}
+    half_a = {i for i, h in halves.items() if h == "A"}
+    shown = {x for r in records for x in r["example_ids"]}
+    assert shown & half_a  # reviewed half-A emails are used as examples
+    metrics = json.loads((out_dir / "metrics.json").read_text())
+    assert metrics["retrieval"]["n_reviewed"] == len(half_a)
+
+
+def test_half_without_feedback_scores_that_half_only(dataset, capsys, tmp_path):
+    from triage.evaluation import eval_main, split_halves
+
+    data = write_rows(tmp_path)
+    results = tmp_path / "results"
+    assert eval_main(["--data", data, "--rules-only", "--half", "A",
+                      "--results", str(results)]) == 0  # fmt: skip
+    [out_dir] = [p for p in results.iterdir() if p.is_dir()]
+    assert out_dir.name.endswith("-rules_only_half_a")
+    n = sum(1 for _ in (out_dir / "predictions.jsonl").read_text().splitlines())
+    assert n == sum(h == "A" for h in split_halves(dataset).values())

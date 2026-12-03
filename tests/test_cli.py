@@ -325,3 +325,55 @@ def test_gen_data_show_reads_candidates_without_api_key(capsys, tmp_path):
 def test_gen_data_missing_candidates_is_an_error_not_a_crash(capsys, tmp_path):
     data = tmp_path / "emails_synthetic.jsonl"
     assert cli.main(["gen-data", "show", "--data", str(data)]) == 1
+
+
+# --- Retrieval (v0.4): cli.py seed, and classify --retrieval ------------------------------
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch, tmp_path):
+    from triage.retrieval import FakeEmbedder
+
+    monkeypatch.setattr(cli, "make_embedder", lambda: FakeEmbedder())
+    monkeypatch.setenv("TRIAGE_CHROMA", str(tmp_path / "chroma"))
+
+
+DATA = ROOT / "data" / "hvac" / "emails_synthetic.jsonl"
+
+
+def test_seed_loads_only_seed_emails(capsys, fake_embedder):
+    code = cli.main(["seed", str(DATA), "--tenant", "hvac_demo"])
+    err = capsys.readouterr().err
+    assert code == 0
+    n_seed = sum('"split": "seed"' in line for line in DATA.read_text().splitlines())
+    assert f"{n_seed} seed emails" in err and "eval emails are never added" in err
+
+
+def test_seed_unknown_tenant_is_an_input_error(capsys, fake_embedder):
+    assert cli.main(["seed", str(DATA), "--tenant", "nobody"]) == 2
+
+
+def test_classify_with_retrieval_shows_examples(capsys, tmp_path, monkeypatch, fake_embedder):
+    cli.main(["seed", str(DATA), "--tenant", "hvac_demo"])
+    fake = FakeProvider([answer()])
+    monkeypatch.setattr(cli, "make_provider", lambda: (fake, "test-model"))
+    code, decision, err = run(capsys, "classify", str(write_json(tmp_path)), "--retrieval")
+    assert code == 0
+    assert "<<<BEGIN_PAST_EXAMPLE>>>" in fake.calls[0].user
+    assert decision["retrieval"]["used"] is True
+    assert len(decision["retrieval"]["example_ids"]) == 8
+
+
+def test_classify_with_retrieval_and_an_empty_store_is_an_error(
+    capsys, tmp_path, monkeypatch, fake_embedder
+):
+    fake = FakeProvider([answer()])
+    monkeypatch.setattr(cli, "make_provider", lambda: (fake, "test-model"))
+    code, _, err = run(capsys, "classify", str(write_json(tmp_path)), "--retrieval")
+    assert code == 2 and "cli.py seed" in err
+    assert fake.calls == []  # nothing spent
+
+
+def test_retrieval_with_rules_only_is_an_error(capsys, tmp_path, fake_embedder):
+    code, _, err = run(capsys, "classify", str(write_json(tmp_path)), "--rules-only", "--retrieval")
+    assert code == 2 and "--retrieval" in err
