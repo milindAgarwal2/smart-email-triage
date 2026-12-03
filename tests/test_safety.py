@@ -46,6 +46,15 @@ MUST_TRIGGER = [
     ("my co2 alarm keeps chirping", "carbon_monoxide"),  # people mix up CO and CO2
     ("the detector says CO levels are high", "carbon_monoxide"),
     ("worried about monoxide from the old boiler", "carbon_monoxide"),
+    # found by the fresh batch (hvac-s168): a contractor's technical CO report
+    ("my meter hit 70 ppm ambient at the utility room door", "carbon_monoxide"),
+    ("Spillage at draft hood + 70ppm CO", "carbon_monoxide"),
+    ("I'm seeing spillage at the water heater draft hood", "carbon_monoxide"),
+    ("the furnace is backdrafting into the basement", "carbon_monoxide"),
+    ("the water heater is back-drafting", "carbon_monoxide"),
+    ("The vent connector on the 80% furnace has separated from the B-vent", "carbon_monoxide"),
+    ("the flue pipe came loose from the chimney", "carbon_monoxide"),
+    ("the furnace exhaust pipe is disconnected", "carbon_monoxide"),
     ("Everyone gets headaches when the furnace runs", "carbon_monoxide"),  # symptoms
     ("my kids feel dizzy and nauseous when the heater is on", "carbon_monoxide"),
     # unsafe ways of keeping warm (classic CO poisoning causes when the heat is out)
@@ -106,6 +115,10 @@ MUST_NOT_TRIGGER = [
     "The furnace is out so we are using electric space heaters.",
     "Can you quote a whole-home standby generator?",
     "Our gas stove works fine, the furnace is the problem.",
+    # the new vent-pipe rule must not fire on ordinary room vents or grilles
+    "The vent cover in the guest room is loose, can you fix it?",
+    "One of the floor vents came loose when we moved the couch.",
+    "one rooftop unit and a separate exhaust hood in the kitchen",  # hvac-s147
 ]
 
 # False alarms we accept on purpose (false positives are fine, misses are not).
