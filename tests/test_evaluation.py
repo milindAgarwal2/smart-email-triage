@@ -314,6 +314,25 @@ def test_untracked_files_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeyp
     assert "| abc1234 |" in (tmp_path / "results" / "summary.md").read_text()
 
 
+@pytest.mark.parametrize(
+    ("status", "dirty"),
+    [
+        (" M eval/results/summary.md", False),  # the run's own row from an earlier run
+        (" M eval/results/summary.md\n M eval/results/calibration.md", False),
+        (" M eval/results/summary.md\n M triage/pipeline.py", True),  # real code change
+        ("M  taxonomies/hvac.yaml", True),
+    ],
+)
+def test_result_logs_do_not_mark_a_run_dirty(dataset, tax, tmp_path, monkeypatch, status, dirty):
+    # Each run appends to summary.md (tracked); that must not flag the next run as dirty.
+    import triage.evaluation as evaluation
+
+    monkeypatch.setattr(
+        evaluation, "_git", lambda *a: status.strip() if a[0] == "status" else "abc1234"
+    )
+    assert go(dataset, tax, tmp_path).metrics["run"]["git_dirty"] is dirty
+
+
 # --- Retrieval mode (v0.4, F-13) ----------------------------------------------------------
 
 

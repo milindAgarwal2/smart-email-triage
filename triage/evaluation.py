@@ -56,6 +56,8 @@ from triage.taxonomy import Taxonomy
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RESULTS = ROOT / "eval" / "results"
+# Tracked result logs that runs append to (ignored by the git-dirty check).
+RESULT_LOGS = ("eval/results/summary.md", "eval/results/calibration.md")
 
 MAX_PROVIDER_ERRORS_IN_A_ROW = 5
 PROVIDER_ERROR_PREFIX = "provider error"  # how the classifier reports one
@@ -388,6 +390,11 @@ def _run_info(
 ) -> dict[str, Any]:
     # Only changes to tracked files count: new result folders must not mark a run dirty.
     status = _git("status", "--porcelain", "--untracked-files=no")
+    if status is not None:
+        # Each run appends a row to these tracked logs; that is not a code change.
+        status = "\n".join(
+            line for line in status.splitlines() if line.split(maxsplit=1)[-1] not in RESULT_LOGS
+        )
     prompt_hash = None
     if provider is not None:
         prompt = system_prompt(taxonomy, few_shot=few_shot)
