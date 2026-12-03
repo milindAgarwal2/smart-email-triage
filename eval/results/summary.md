@@ -3,6 +3,36 @@
 One row per run of `eval/run_eval.py`. Each run's full report is in its folder
 under `eval/results/` (not committed). Accuracy counts needs_human as wrong.
 
+## Judge calibration (v0.3, D47, D48)
+
+Full run 2026-12-02 (`20261202-000349-calibration`, 154 eval emails, $1.51): the
+judge (claude-sonnet-5-5) re-classified every email that reached the classifier
+(claude-haiku-5-5), so any threshold could be tried offline. One row per run in
+`eval/results/calibration.md`.
+
+| Measure | At 0.75 (as run) | At 0.8 + critique cannot clear (D48, replayed for $0) | §4.13 target |
+|---|---|---|---|
+| Safety emails missed | 0 | 0 | 0 |
+| needs_human | 1.3% | 2.6% | ≤ 20% |
+| Classifier errors caught | 1 of 18 | 3 of 18 | |
+| Precision of a judge flag | 50% | 75% | |
+| Cost per email (classifier + judge) | $0.0037 | $0.0038 | < $0.005 |
+| p95 latency with judge | 4.8 s | 5.0 s | ≤ 6 s |
+
+- **Threshold chosen from the data: 0.8** (D48). Confidence comes in round
+  numbers, and 0.75 is not < 0.75, so a real category error slipped past.
+- **The critique can no longer clear an email** (D48): when the blind answer
+  differed it was right 7 of 8 times, and one critique overruled a right blind
+  answer.
+- **Main limit:** 11 of the 18 errors were shared by the blind judge, which
+  uses the classifier's prompt; most were `low` vs `normal` urgency. The root
+  cause was two different urgency definitions, fixed by one shared
+  `URGENCY_GUIDE` and a label review (D50, D51, D52). These calibration numbers
+  were measured before that fix; the judge experiments in the v0.3 follow-up
+  (D49) re-measure it.
+
+## Classifier runs
+
 | Date | Mode | Model | N | Accuracy | Macro-F1 | needs_human | Safety recall | Urgency acc | Cost/email | p95 ms | Commit | Folder |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-29 18:36 | rules_only | - | 154 | 40.9% | 0.487 | 44.2% | 100.0% | 68.8% | $0.00000 | 2 | 0c9c8ec | 20261129-183628-rules_only |
