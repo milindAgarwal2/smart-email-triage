@@ -205,6 +205,16 @@ class JudgeSummary(StrictModel):
     evidence_found: bool | None = None
 
 
+class RetrievalSummary(StrictModel):
+    """Which past emails were shown to the classifier (v0.4, F-13, F-14)."""
+
+    used: bool = False  # examples were looked up (False: no retriever, or it failed)
+    example_ids: list[str] = Field(default_factory=list)  # most similar first
+    best_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+    novel: bool = False  # nothing similar enough (D55), or retrieval failed
+    error: str | None = None  # why retrieval failed; the email was still classified
+
+
 class ModelsUsed(StrictModel):
     classifier: str | None = None
     judge: str | None = None
@@ -240,6 +250,7 @@ class Decision(StrictModel):
     injection_suspected: bool = False
     error: str | None = None  # why it fell back to needs_human
     judge: JudgeSummary = Field(default_factory=JudgeSummary)
+    retrieval: RetrievalSummary = Field(default_factory=RetrievalSummary)
     models: ModelsUsed = Field(default_factory=ModelsUsed)
     latency_ms: int = Field(default=0, ge=0)
     cost_usd: float | None = Field(default=0.0, ge=0.0)  # None: a model's price is unknown

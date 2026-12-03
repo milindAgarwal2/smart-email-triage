@@ -22,6 +22,9 @@ from triage.schemas import EmailIn
 
 BEGIN_MARKER = "<<<BEGIN_UNTRUSTED_EMAIL>>>"
 END_MARKER = "<<<END_UNTRUSTED_EMAIL>>>"
+# Retrieved past emails get their own fence in the prompt (v0.4, F-13).
+BEGIN_EXAMPLE_MARKER = "<<<BEGIN_PAST_EXAMPLE>>>"
+END_EXAMPLE_MARKER = "<<<END_PAST_EXAMPLE>>>"
 
 DEFAULT_MAX_BODY_CHARS = 8_000
 MAX_SUBJECT_CHARS = 300
@@ -35,8 +38,12 @@ _INVISIBLE = re.compile(r"[­​-‏‪-‮⁠-⁤⁦-⁩﻿]")
 # Other control characters except tab and newline.
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
-# Any spelling of our markers: any case, any brackets, spaces/underscores/dashes.
-_MARKER = re.compile(r"<*\s*(?:BEGIN|END)[\s_-]*UNTRUSTED[\s_-]*EMAIL\s*>*", re.IGNORECASE)
+# Any spelling of our markers (email and example fences): any case, any brackets,
+# spaces/underscores/dashes.
+_MARKER = re.compile(
+    r"<*\s*(?:BEGIN|END)[\s_-]*(?:UNTRUSTED[\s_-]*EMAIL|PAST[\s_-]*EXAMPLE)\s*>*",
+    re.IGNORECASE,
+)
 
 
 def remove_invisible(text: str) -> tuple[str, bool]:

@@ -14,7 +14,7 @@ safety_category: safety_hazard
 thresholds:
   judge_below_confidence: 0.8    # judge runs if classifier confidence < this (D48)
   retrieval_k: 8                 # v0.4
-  novelty_min_similarity: 0.55   # v0.4: below this, the email is "novel" -> judge
+  novelty_min_similarity: 0.70   # best match below this = "novel" -> judge; bge-small rates all HVAC emails >= 0.68 alike (D55)
 
 # Chosen by code (invalid output, provider error, judge disagreement), never by the LLM.
 fallback:

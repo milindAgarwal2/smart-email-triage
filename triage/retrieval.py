@@ -56,6 +56,14 @@ class Embedder(Protocol):
     def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
+class Retriever(Protocol):
+    """What the pipeline needs from a store: its tenant, and similar examples."""
+
+    tenant_id: str
+
+    def similar(self, email: EmailIn) -> list[Example]: ...
+
+
 class FakeEmbedder:
     """A deterministic test embedder: texts that share words get similar vectors.
 

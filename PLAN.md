@@ -116,8 +116,8 @@ Every feature discussed during planning, with an ID, target milestone and status
 | ID | Feature | What it does | Milestone | Status |
 |---|---|---|---|---|
 | F-12 | **Few-shot from config** | Examples in the taxonomy YAML are injected into prompts | v0.2 | done (`--few-shot`; not the default, D41) |
-| F-13 | **Similar-email retrieval (RAG)** | Top-k similar past labeled emails (per tenant) injected as examples into the classifier and judge prompts | v0.4 | planned |
-| F-14 | **Novelty detection** | Low similarity to any past email → treated as novel → judge | v0.4 | planned |
+| F-13 | **Similar-email retrieval (RAG)** | Top-k similar past labeled emails (per tenant) injected as examples into the classifier and judge prompts | v0.4 | in progress (per-tenant store; examples in the classifier prompt only, D56; comparison eval next) |
+| F-14 | **Novelty detection** | Low similarity to any past email → treated as novel → judge | v0.4 | done (threshold 0.70 measured with bge-small, D55) |
 | F-15 | **Feedback loop** | Human approvals/corrections via `/feedback` are stored as labeled examples → accuracy improves without retraining | v0.4–v0.5 | planned |
 
 ### Multi-business
@@ -370,8 +370,8 @@ Body is capped (e.g. 8,000 chars after stripping quoted replies and signatures).
 - One vector collection **per tenant** (`labeled_<tenant_id>`), or a mandatory `tenant_id` filter. **Never** mix tenants.
 - Stored document: `subject + "\n" + cleaned body`; metadata: `category, subtype, taxonomy_version, source (seed|synthetic|human_confirmed|human_corrected), created_at`.
 - Query: top-k (default 8) by cosine similarity; only examples with the **current** `taxonomy_version` (or mapped).
-- Injected into the classifier prompt as "similar past emails and their correct labels" (also fenced as untrusted).
-- `max_similarity < novelty_min_similarity` → `novel = true` → judge runs.
+- Injected into the classifier prompt as "similar past emails and their correct labels" (also fenced as untrusted). Not into the judge's (D56).
+- `max_similarity < novelty_min_similarity` → `novel = true` → judge runs (HVAC 0.70, measured, D55).
 - Embeddings: `fastembed` `BAAI/bge-small-en-v1.5` + Chroma (reuse code patterns from `doc-intelligence-rag/embeddingEngine.py`).
 
 ### 4.9 API (`api.py`, FastAPI)
@@ -543,9 +543,9 @@ Not planned: this is a portfolio project and these refine work that is already s
 
 ### v0.4: RAG similar-email retrieval
 **Tasks**
-- [ ] `triage/retrieval.py`: per-tenant Chroma collection, fastembed, top-k, novelty score
+- [x] `triage/retrieval.py`: per-tenant Chroma collection, fastembed, top-k, novelty score *(novelty threshold 0.70, D55)*
 - [ ] Seed the collection from `seed_examples.jsonl` (separate from the eval set, **no leakage**)
-- [ ] Inject retrieved examples into the classifier and judge prompts
+- [x] Inject retrieved examples into the classifier and judge prompts *(classifier only; the judge stays independent, D56)*
 - [ ] `add_labeled_example()` used by `/feedback`
 - [ ] Eval: zero-shot vs few-shot vs retrieval-augmented → chart in README
 - [ ] Simulated feedback loop: feed corrections from run 1, re-run, show improvement
@@ -742,6 +742,8 @@ How this log works:
 | D52 | 2026-12-02 | Fresh batch as the honest check of D50/D51: 50 new generated emails (GENERATOR_MODEL claude-opus-5-5, $0.95; all 50 labels checked against `URGENCY_GUIDE`, no changes) merged as hvac-s157 to s206 (36 eval, 14 seed); eval set now 190. Two identical zero-shot runs (claude-haiku-5-5, $0.09 each): old 154 urgency 94.8% / 95.5% (was 87.7%), category 94.2% / 95.5%; fresh 36 urgency 91.7% / 94.4%, category 97.2% both; safety recall 100%. Of 11 urgency misses in run 1, 6 are safety-rule false alarms (critical by design) | The fresh 36 were never tuned on, so they are the honest number; it is close to the old set's, so the urgency fix generalises. Between two identical runs 4 of 190 answers changed, so on this set a single-run difference of 1 to 2 emails (~1 to 1.5 points) is noise: repeat before acting on it. hvac-s083 (AC blowing warm, 86 F, heat wave) is now `repair` in both runs, `emergency` in both earlier runs: a likely side effect of the new wording; urgency is still high and churn_risk caps the SLA at 60 min, so watch it rather than tune on it. Limit: only 3 of the 50 are `low`, so the low/normal boundary is only lightly tested by the fresh set | active | F-05, F-22, F-23 | `data/hvac/emails_synthetic.jsonl`, `eval/results/summary.md` |
 | D53 | 2026-12-02 | Safety rule `carbon_monoxide` (hvac_gas_co) also fires on technical CO reports: any `ppm` reading, "spillage", spill near a draft hood or flue, back-drafting, and a combustion vent pipe that came apart (flue / exhaust / chimney / B-vent / vent pipe or connector within 6 words of separated, disconnected, detached, came loose ...). Plain room vents are not vent pipes, and "a separate exhaust hood" does not fire | The fresh batch had a contractor's CO report (hvac-s168: "70ppm CO", "spillage at draft hood", "vent connector has separated") that no code rule caught; the classifier did, but hard rule #1 says the code rules must not depend on the model. Dataset safety recall back to 100% of 26 with the same 5 false alarms; broader patterns may add false alarms, which hard rule #1 accepts | active | F-02 | `triage/safety.py`, `tests/test_safety.py` |
 | D54 | 2026-12-02 | The v0.3 follow-up (judge experiments; F-06 extraction score) is deferred to the backlog, not done before v0.4 (D49 had planned them as a separate milestone; D49's decision to close v0.3 without them stands). Optional at v0.6: one calibration re-run with the D50/D51 urgency prompt so the README's judge numbers are current | This is a portfolio project. The judge's main finding (shared errors, a critique overruling a right blind answer) is already measured and documented; the experiments would refine it, and F-06 needs a large labelling job for little visible gain. v0.4 (retrieval as dynamic few-shot, feedback loop) and v0.5 (API + n8n demo) show skills not yet covered (§1.1) | active | F-06, F-07 | `PLAN.md` |
+| D55 | 2026-12-02 | Novelty threshold (`novelty_min_similarity`) 0.70 for HVAC and as the code default, measured with the real embedder (bge-small-en-v1.5, 44 seed emails as the store, 190 eval emails as queries, $0). A novel email triggers the judge; an empty store makes every email novel; a retrieval failure counts as novel too (the email is still classified, without examples) | bge-small rates any two HVAC emails as fairly alike: the lowest best-match similarity was 0.68, so the planned 0.55 never fired. Novelty does not predict classifier errors here: on the last two eval runs, emails below 0.75 were wrong as often as the rest (5% vs 4 to 6%); low similarity mostly flags writing style (15 of the 23 below 0.75 are hand-written). So novelty is a small safety net for truly unusual mail (~2% at 0.70), not an error catcher; revisit once the feedback loop has grown the store. Same check: the right category is among the 8 retrieved examples for 94% of eval emails (the closest one only 58%) | active | F-14, F-13 | `taxonomies/hvac.yaml`, `triage/taxonomy.py`, `triage/pipeline.py` |
+| D56 | 2026-12-02 | Retrieved examples go only into the classifier prompt (the user prompt, fenced per example with their own markers; labels outside the fence). The judge never sees them. The system prompt is unchanged, so it stays cacheable and the prompt hash of zero-shot runs is unchanged | Calibration (D48) showed the judge's main weakness is sharing the classifier's prompt and so its mistakes (11 of 18 errors shared). Showing it the same examples would make the two even more alike; without them it stays an independent second opinion. PLAN §4.8 had said 'classifier and judge' | active | F-13, F-07 | `triage/classifier.py`, `triage/pipeline.py`, `triage/sanitize.py` |
 
 ### Open questions
 When a question is answered, set its Status to `decided → Dxx` and add that decision above.
